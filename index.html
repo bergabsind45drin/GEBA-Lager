@@ -1511,12 +1511,22 @@ body > main ~ * .brand-logo {
       await loadFleetForMonteur();
     } else {
       $('fleetCountTab').classList.remove('hidden');
-      showMainView('home');
+      // Letzten geöffneten App-Bereich wiederherstellen, statt bei jedem
+      // erneuten Aktivieren/Neuladen grundsätzlich zum Startbildschirm zu springen.
+      let rememberedView = 'home';
+      try {
+        const savedView = localStorage.getItem('geba-active-view');
+        const allowedViews = ['home','inventory','tools','vehicles','fleet','warehouseInventory','maintenance'];
+        if (allowedViews.includes(savedView)) rememberedView = savedView;
+      } catch (e) {}
+      showMainView(rememberedView);
       await refreshAll();
       // Wartungs- und Fahrzeugdaten bereits beim App-Start laden, damit
       // beide Benachrichtigungszähler sofort nach Anmeldung/Neuladen erscheinen.
       await loadMaintenanceCustomers();
       await loadVehicleRecords();
+      // Daten des zuletzt geöffneten Bereichs bei Bedarf direkt nachladen.
+      if (rememberedView === 'warehouseInventory') await loadWarehouseInventory();
     }
     syncLastRun = Date.now();
     startLiveSync();
@@ -4553,6 +4563,11 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   function showMainView(view) {
     if (currentRole === 'monteur' && view !== 'fleet') view = 'fleet';
     activeView = view || 'home';
+    // Aktive Ansicht merken, damit ein Wechsel des Browser-Tabs oder
+    // ein erneutes Laden die zuletzt geöffnete Seite beibehält.
+    try {
+      if (activeView !== 'employeePlan') localStorage.setItem('geba-active-view', activeView);
+    } catch (e) {}
     hide('homeView'); hide('inventoryView'); hide('toolView'); hide('vehiclesView'); hide('fleetInventoryView'); hide('warehouseInventoryView'); hide('maintenanceView'); hide('employeePlanView');
     if (view === 'employeePlan') { show('employeePlanView'); renderEmployeePlan(); }
     else if (view === 'warehouseInventory') show('warehouseInventoryView');
