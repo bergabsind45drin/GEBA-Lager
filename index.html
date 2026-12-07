@@ -1331,9 +1331,15 @@ body > main ~ * .brand-logo {
       client.auth.onAuthStateChange((_event, session) => {
         if (session) {
           currentUser = session.user;
-          enterApp();
+          // enterApp wird nur beim erstmaligen Öffnen/Anmelden ausgeführt.
+          // Token-Refreshs oder Rückkehr in einen anderen Browser-Tab dürfen
+          // die aktuell geöffnete Ansicht ausdrücklich nicht zurücksetzen.
+          if (_event === 'SIGNED_IN' && window.__gebaEnteredUserId !== session.user.id) {
+            enterApp();
+          }
         } else {
           currentUser = null;
+          window.__gebaEnteredUserId = null;
           editorMode = false;
           stopLiveSync();
           hide('appScreen');
@@ -1488,6 +1494,11 @@ body > main ~ * .brand-logo {
   }
 
   async function enterApp() {
+    if (!currentUser || window.__gebaEnteredUserId === currentUser.id) return;
+    // Schutz vor mehrfachen enterApp-Aufrufen (z.B. getSession + Auth-Event).
+    // Die Markierung gilt nur für diese geladene Seite und wird bei Neuladen
+    // automatisch zurückgesetzt: ein echter App-Neustart beginnt im Homescreen.
+    window.__gebaEnteredUserId = currentUser.id;
     hide('loginScreen'); hide('configScreen'); show('appScreen'); show('headerUser');
     const { data: roleRow, error: roleError } = await client.from('user_roles').select('role').eq('user_id', currentUser.id).maybeSingle();
     currentRole = roleError ? 'unknown' : (roleRow?.role || 'unknown');
@@ -1511,22 +1522,15 @@ body > main ~ * .brand-logo {
       await loadFleetForMonteur();
     } else {
       $('fleetCountTab').classList.remove('hidden');
-      // Letzten geöffneten App-Bereich wiederherstellen, statt bei jedem
-      // erneuten Aktivieren/Neuladen grundsätzlich zum Startbildschirm zu springen.
-      let rememberedView = 'home';
-      try {
-        const savedView = localStorage.getItem('geba-active-view');
-        const allowedViews = ['home','inventory','tools','vehicles','fleet','warehouseInventory','maintenance'];
-        if (allowedViews.includes(savedView)) rememberedView = savedView;
-      } catch (e) {}
-      showMainView(rememberedView);
+      // Ein echter App-Start bzw. ein Neuladen beginnt immer im Homescreen.
+      // Tabwechsel lösen enterApp nicht erneut aus; dabei bleibt activeView erhalten.
+      showMainView('home');
       await refreshAll();
       // Wartungs- und Fahrzeugdaten bereits beim App-Start laden, damit
       // beide Benachrichtigungszähler sofort nach Anmeldung/Neuladen erscheinen.
       await loadMaintenanceCustomers();
       await loadVehicleRecords();
       // Daten des zuletzt geöffneten Bereichs bei Bedarf direkt nachladen.
-      if (rememberedView === 'warehouseInventory') await loadWarehouseInventory();
     }
     syncLastRun = Date.now();
     startLiveSync();
@@ -4563,11 +4567,6 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   function showMainView(view) {
     if (currentRole === 'monteur' && view !== 'fleet') view = 'fleet';
     activeView = view || 'home';
-    // Aktive Ansicht merken, damit ein Wechsel des Browser-Tabs oder
-    // ein erneutes Laden die zuletzt geöffnete Seite beibehält.
-    try {
-      if (activeView !== 'employeePlan') localStorage.setItem('geba-active-view', activeView);
-    } catch (e) {}
     hide('homeView'); hide('inventoryView'); hide('toolView'); hide('vehiclesView'); hide('fleetInventoryView'); hide('warehouseInventoryView'); hide('maintenanceView'); hide('employeePlanView');
     if (view === 'employeePlan') { show('employeePlanView'); renderEmployeePlan(); }
     else if (view === 'warehouseInventory') show('warehouseInventoryView');
