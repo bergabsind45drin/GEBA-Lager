@@ -1513,9 +1513,10 @@ body > main ~ * .brand-logo {
       $('fleetCountTab').classList.remove('hidden');
       showMainView('home');
       await refreshAll();
-      // Wartungsdaten bereits beim App-Start laden, damit die Zähler
-      // auf der Wartungs-Kachel sofort nach Anmeldung/Neuladen erscheinen.
+      // Wartungs- und Fahrzeugdaten bereits beim App-Start laden, damit
+      // beide Benachrichtigungszähler sofort nach Anmeldung/Neuladen erscheinen.
       await loadMaintenanceCustomers();
+      await loadVehicleRecords();
     }
     syncLastRun = Date.now();
     startLiveSync();
