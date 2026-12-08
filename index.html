@@ -1338,56 +1338,77 @@ body > main ~ * .brand-logo {
           result = jsQR(highContrast, original.width, original.height, { inversionAttempts: 'attemptBoth' });
         }
 
-        // Vierter Durchlauf speziell für Laser-/Aluminiumgravuren:
-        // Graustufen + lokale adaptive Schwelle gleichen ungleichmäßige
-        // Beleuchtung und schwachen Kontrast zwischen Gravur und Metall aus.
+        // Zusätzliche Auswertung des mittleren Bildbereichs. Wenn das Plättchen
+        // mittig gehalten wird, bekommt der QR-Code dadurch mehr Pixel pro Modul.
+        // Der Ausschnitt wird vergrößert, ohne die Kamera oder das Originalbild zu verändern.
         if (!result) {
-          const width = original.width;
-          const height = original.height;
-          const pixelCount = width * height;
-          const gray = new Uint8Array(pixelCount);
-          const integral = new Float64Array((width + 1) * (height + 1));
+          const cropX = Math.round(original.width * 0.10);
+          const cropY = Math.round(original.height * 0.10);
+          const cropW = Math.max(1, Math.round(original.width * 0.80));
+          const cropH = Math.max(1, Math.round(original.height * 0.80));
+          const roiCanvas = document.createElement('canvas');
+          roiCanvas.width = cropW * 2;
+          roiCanvas.height = cropH * 2;
+          const roiContext = roiCanvas.getContext('2d', { willReadFrequently: true });
+          roiContext.imageSmoothingEnabled = true;
+          roiContext.imageSmoothingQuality = 'high';
+          roiContext.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, roiCanvas.width, roiCanvas.height);
+          const roi = roiContext.getImageData(0, 0, roiCanvas.width, roiCanvas.height);
+          result = jsQR(roi.data, roi.width, roi.height, { inversionAttempts: 'attemptBoth' });
 
-          for (let y = 0; y < height; y++) {
-            let rowSum = 0;
-            for (let x = 0; x < width; x++) {
-              const i = (y * width + x) * 4;
-              const value = Math.round(
-                original.data[i] * 0.299 +
-                original.data[i + 1] * 0.587 +
-                original.data[i + 2] * 0.114
-              );
-              gray[y * width + x] = value;
-              rowSum += value;
-              integral[(y + 1) * (width + 1) + (x + 1)] =
-                integral[y * (width + 1) + (x + 1)] + rowSum;
+          // Aluminiumgravuren: adaptive lokale Schwelle statt eines festen
+          // globalen Helligkeitswerts. Mehrere Schwellenwerte fangen matte,
+          // helle und spiegelnde Bereiche besser ab.
+          if (!result) {
+            const width = roi.width;
+            const height = roi.height;
+            const pixelCount = width * height;
+            const gray = new Uint8Array(pixelCount);
+            const integral = new Float64Array((width + 1) * (height + 1));
+
+            for (let y = 0; y < height; y++) {
+              let rowSum = 0;
+              for (let x = 0; x < width; x++) {
+                const i = (y * width + x) * 4;
+                const value = Math.round(
+                  roi.data[i] * 0.299 +
+                  roi.data[i + 1] * 0.587 +
+                  roi.data[i + 2] * 0.114
+                );
+                gray[y * width + x] = value;
+                rowSum += value;
+                integral[(y + 1) * (width + 1) + (x + 1)] =
+                  integral[y * (width + 1) + (x + 1)] + rowSum;
+              }
+            }
+
+            const radius = Math.max(10, Math.round(Math.min(width, height) * 0.012));
+            const stride = width + 1;
+            for (const bias of [3, 8, 13]) {
+              const thresholded = new Uint8ClampedArray(pixelCount * 4);
+              for (let y = 0; y < height; y++) {
+                const y0 = Math.max(0, y - radius);
+                const y1 = Math.min(height - 1, y + radius);
+                for (let x = 0; x < width; x++) {
+                  const x0 = Math.max(0, x - radius);
+                  const x1 = Math.min(width - 1, x + radius);
+                  const sum =
+                    integral[(y1 + 1) * stride + (x1 + 1)] -
+                    integral[y0 * stride + (x1 + 1)] -
+                    integral[(y1 + 1) * stride + x0] +
+                    integral[y0 * stride + x0];
+                  const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+                  const mean = sum / area;
+                  const v = gray[y * width + x] < mean - bias ? 0 : 255;
+                  const i = (y * width + x) * 4;
+                  thresholded[i] = thresholded[i + 1] = thresholded[i + 2] = v;
+                  thresholded[i + 3] = 255;
+                }
+              }
+              result = jsQR(thresholded, width, height, { inversionAttempts: 'attemptBoth' });
+              if (result) break;
             }
           }
-
-          const thresholded = new Uint8ClampedArray(pixelCount * 4);
-          const radius = Math.max(8, Math.round(Math.min(width, height) * 0.018));
-          const bias = 7;
-          for (let y = 0; y < height; y++) {
-            const y0 = Math.max(0, y - radius);
-            const y1 = Math.min(height - 1, y + radius);
-            for (let x = 0; x < width; x++) {
-              const x0 = Math.max(0, x - radius);
-              const x1 = Math.min(width - 1, x + radius);
-              const stride = width + 1;
-              const sum =
-                integral[(y1 + 1) * stride + (x1 + 1)] -
-                integral[y0 * stride + (x1 + 1)] -
-                integral[(y1 + 1) * stride + x0] +
-                integral[y0 * stride + x0];
-              const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-              const mean = sum / area;
-              const v = gray[y * width + x] < mean - bias ? 0 : 255;
-              const i = (y * width + x) * 4;
-              thresholded[i] = thresholded[i + 1] = thresholded[i + 2] = v;
-              thresholded[i + 3] = 255;
-            }
-          }
-          result = jsQR(thresholded, width, height, { inversionAttempts: 'attemptBoth' });
         }
 
         if (result && result.data) {
