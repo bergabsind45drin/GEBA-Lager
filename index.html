@@ -8,7 +8,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
 :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17211d;background:#f3f8fc}
@@ -109,38 +108,6 @@ body.dark-mode .order-btn{background:#5b4a18!important;color:#fff0b3!important;b
  #modal .order-list-modal .order-list-group th:nth-child(4){width:26%}
  #modal .order-list-modal .order-list-group .row button{flex:1 1 100%;white-space:normal}
 }
-
-/* Scanner: mobilfreundliche Vorschau, ohne übergroße Kamerabilder */
-#toolQrReader,#stockCartReader,#articleReader,#reader,#configQrReader,#warehouseInventoryReader,#fleetArticleReader{
-  width:100%;height:min(38dvh,340px);min-height:190px;max-height:340px;
-  background:#080808;border-radius:12px;overflow:hidden;position:relative;
-}
-#toolQrReader video,#stockCartReader video,#articleReader video,#reader video,#configQrReader video,#warehouseInventoryReader video,#fleetArticleReader video{
-  width:100%!important;height:100%!important;max-width:100%;max-height:100%;
-  object-fit:contain!important;background:#080808;
-}
-#toolQrReader canvas,#stockCartReader canvas,#articleReader canvas,#reader canvas,#configQrReader canvas,#warehouseInventoryReader canvas,#fleetArticleReader canvas{max-width:100%}
-#modal .modal-card>.row:first-child{
-  position:sticky;top:-20px;z-index:20;background:inherit;
-  padding:8px 0;margin-top:-8px;border-bottom:1px solid #d7e6f5;
-}
-#modalTitle{min-width:0;flex:1}
-#closeModal{flex:0 0 auto;position:relative;z-index:21;min-height:42px}
-@media(max-width:700px){
-  #modal{align-items:flex-start;padding:0;overflow-y:auto}
-  #modal .modal-card{
-    width:100%;max-height:100dvh;height:auto;min-height:100dvh;
-    overflow-y:auto;overscroll-behavior:contain;
-    border-radius:0;padding:12px 12px calc(18px + env(safe-area-inset-bottom));
-  }
-  #modal .modal-card>.row:first-child{top:-12px;margin:-12px -12px 10px;padding:12px}
-  #modalTitle{font-size:1.05rem}
-  #closeModal{padding:8px 10px;font-size:.82rem;min-height:42px}
-  #toolQrReader,#stockCartReader,#articleReader,#reader,#configQrReader,#warehouseInventoryReader,#fleetArticleReader{
-    height:34dvh;min-height:190px;max-height:300px;
-  }
-}
-
 footer{padding:10px 0 28px;color:#65736b;font-size:.82rem}
 @media print {
   @page { size: A4 portrait; margin: 14mm; }
@@ -1255,7 +1222,7 @@ body > main ~ * .brand-logo {
   <div class="modal-card">
     <div class="row" style="justify-content:space-between">
       <h2 id="modalTitle">Aktion</h2>
-      <button type="button" id="closeModal" class="secondary smallbtn">Schließen ✕</button>
+      <button id="closeModal" class="secondary smallbtn">Schließen</button>
     </div>
     <div id="modalContent"></div>
   </div>
@@ -1288,199 +1255,6 @@ body > main ~ * .brand-logo {
   let editingImageData = [null, null, null];
   let scanStream = null;
   let html5Scanner = null;
-  let stopEnhancedQrAssist = () => {};
-  let enhancedScannerSession = 0;
-
-  // Einheitliche, verbesserte Kameraeinstellungen für alle Scanner:
-  // hohe native Auflösung und vollständiges Kamerabild statt eines kleinen qrbox-Ausschnitts.
-  // So bleiben auch kleine QR-Codes im Randbereich sichtbar und werden mit mehr Bilddetails gelesen.
-  function getEnhancedScannerConfig() {
-    return {
-      fps: 15,
-      disableFlip: false,
-      videoConstraints: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
-      }
-    };
-  }
-
-  // Zusätzliche QR-Erkennung direkt aus dem Live-Kamerabild.
-  // html5-qrcode bleibt parallel aktiv und erkennt weiterhin Barcodes.
-  function startEnhancedQrAssist(readerId, onDecoded) {
-    if (!window.jsQR) return () => {};
-    let active = true;
-    let frameId = 0;
-    let lastScan = 0;
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-
-    const stop = () => {
-      active = false;
-      if (frameId) cancelAnimationFrame(frameId);
-    };
-
-    const scanFrame = timestamp => {
-      if (!active) return;
-      const video = document.querySelector('#' + readerId + ' video');
-      if (!video || !video.isConnected) {
-        frameId = requestAnimationFrame(scanFrame);
-        return;
-      }
-      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || timestamp - lastScan < 300) {
-        frameId = requestAnimationFrame(scanFrame);
-        return;
-      }
-      lastScan = timestamp;
-
-      // Große Bilder etwas verkleinern, kleine Bilder unverändert lassen.
-      const maxSide = 1100;
-      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
-      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      try {
-        const original = context.getImageData(0, 0, canvas.width, canvas.height);
-        let result = jsQR(original.data, original.width, original.height, { inversionAttempts: 'attemptBoth' });
-
-        // Zweiter Durchlauf: lokale Kontrastschwächen durch Kontrast + leichte
-        // Helligkeitsanhebung ausgleichen, ohne das Kamerabild zu verändern.
-        if (!result) {
-          const enhanced = new Uint8ClampedArray(original.data);
-          for (let i = 0; i < enhanced.length; i += 4) {
-            for (let channel = 0; channel < 3; channel++) {
-              enhanced[i + channel] = Math.max(0, Math.min(255,
-                (enhanced[i + channel] - 128) * 1.55 + 128 + 10
-              ));
-            }
-          }
-          result = jsQR(enhanced, original.width, original.height, { inversionAttempts: 'attemptBoth' });
-        }
-
-        // Dritter Durchlauf: stärkerer Kontrast für sehr blasse QR-Codes.
-        if (!result) {
-          const highContrast = new Uint8ClampedArray(original.data);
-          for (let i = 0; i < highContrast.length; i += 4) {
-            for (let channel = 0; channel < 3; channel++) {
-              highContrast[i + channel] = Math.max(0, Math.min(255,
-                (highContrast[i + channel] - 128) * 2.0 + 128 + 18
-              ));
-            }
-          }
-          result = jsQR(highContrast, original.width, original.height, { inversionAttempts: 'attemptBoth' });
-        }
-
-        // Zusätzliche Auswertung des mittleren Bildbereichs. Wenn das Plättchen
-        // mittig gehalten wird, bekommt der QR-Code dadurch mehr Pixel pro Modul.
-        // Der Ausschnitt wird vergrößert, ohne die Kamera oder das Originalbild zu verändern.
-        if (!result) {
-          const cropX = Math.round(original.width * 0.125);
-          const cropY = Math.round(original.height * 0.125);
-          const cropW = Math.max(1, Math.round(original.width * 0.75));
-          const cropH = Math.max(1, Math.round(original.height * 0.75));
-          const roiCanvas = document.createElement('canvas');
-          roiCanvas.width = Math.round(cropW * 1.5);
-          roiCanvas.height = Math.round(cropH * 1.5);
-          const roiContext = roiCanvas.getContext('2d', { willReadFrequently: true });
-          roiContext.imageSmoothingEnabled = true;
-          roiContext.imageSmoothingQuality = 'high';
-          roiContext.drawImage(canvas, cropX, cropY, cropW, cropH, 0, 0, roiCanvas.width, roiCanvas.height);
-          const roi = roiContext.getImageData(0, 0, roiCanvas.width, roiCanvas.height);
-          result = jsQR(roi.data, roi.width, roi.height, { inversionAttempts: 'attemptBoth' });
-
-          // Aluminiumgravuren: adaptive lokale Schwelle statt eines festen
-          // globalen Helligkeitswerts. Mehrere Schwellenwerte fangen matte,
-          // helle und spiegelnde Bereiche besser ab.
-          if (!result) {
-            const width = roi.width;
-            const height = roi.height;
-            const pixelCount = width * height;
-            const gray = new Uint8Array(pixelCount);
-            const integral = new Float64Array((width + 1) * (height + 1));
-
-            for (let y = 0; y < height; y++) {
-              let rowSum = 0;
-              for (let x = 0; x < width; x++) {
-                const i = (y * width + x) * 4;
-                const value = Math.round(
-                  roi.data[i] * 0.299 +
-                  roi.data[i + 1] * 0.587 +
-                  roi.data[i + 2] * 0.114
-                );
-                gray[y * width + x] = value;
-                rowSum += value;
-                integral[(y + 1) * (width + 1) + (x + 1)] =
-                  integral[y * (width + 1) + (x + 1)] + rowSum;
-              }
-            }
-
-            const radius = Math.max(10, Math.round(Math.min(width, height) * 0.012));
-            const stride = width + 1;
-            for (const bias of [3, 8, 13]) {
-              const thresholded = new Uint8ClampedArray(pixelCount * 4);
-              for (let y = 0; y < height; y++) {
-                const y0 = Math.max(0, y - radius);
-                const y1 = Math.min(height - 1, y + radius);
-                for (let x = 0; x < width; x++) {
-                  const x0 = Math.max(0, x - radius);
-                  const x1 = Math.min(width - 1, x + radius);
-                  const sum =
-                    integral[(y1 + 1) * stride + (x1 + 1)] -
-                    integral[y0 * stride + (x1 + 1)] -
-                    integral[(y1 + 1) * stride + x0] +
-                    integral[y0 * stride + x0];
-                  const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-                  const mean = sum / area;
-                  const v = gray[y * width + x] < mean - bias ? 0 : 255;
-                  const i = (y * width + x) * 4;
-                  thresholded[i] = thresholded[i + 1] = thresholded[i + 2] = v;
-                  thresholded[i + 3] = 255;
-                }
-              }
-              result = jsQR(thresholded, width, height, { inversionAttempts: 'attemptBoth' });
-              if (result) break;
-            }
-          }
-        }
-
-        if (result && result.data) {
-          stop();
-          onDecoded(result.data);
-          return;
-        }
-      } catch (e) {
-        // Ein einzelner fehlerhafter Frame soll den laufenden Scanner nicht beenden.
-      }
-
-      frameId = requestAnimationFrame(scanFrame);
-    };
-
-    frameId = requestAnimationFrame(scanFrame);
-    return stop;
-  }
-
-  // Vereinheitlicht beide Decoder und verhindert doppelte Treffer.
-  async function startEnhancedScanner(scanner, readerId, cameraConfig, scannerConfig, onSuccess, onError) {
-    const session = ++enhancedScannerSession;
-    let delivered = false;
-    stopEnhancedQrAssist();
-    stopEnhancedQrAssist = () => {};
-    const deliver = decodedText => {
-      if (delivered || session !== enhancedScannerSession) return;
-      delivered = true;
-      stopEnhancedQrAssist();
-      stopEnhancedQrAssist = () => {};
-      onSuccess(decodedText);
-    };
-
-    await scanner.start(cameraConfig, scannerConfig, deliver, onError);
-    // Wurde das Fenster während des Kamera-Starts geschlossen, keine neue
-    // Hintergrund-Erkennung mehr starten.
-    if (session !== enhancedScannerSession || delivered) return;
-    stopEnhancedQrAssist = startEnhancedQrAssist(readerId, deliver);
-  }
   let showOnlyLow = false;
   let toolIssues = [];
   let toolCart = [];
@@ -1974,7 +1748,7 @@ body > main ~ * .brand-logo {
         html5Scanner = null;
       }
       html5Scanner = new Html5Qrcode('toolQrReader');
-      await startEnhancedScanner(html5Scanner, 'toolQrReader', { facingMode: 'environment' }, getEnhancedScannerConfig(), decodedText => accept(decodedText), () => {});
+      await html5Scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, decodedText => accept(decodedText), () => {});
       $('toolQrScanMsg').textContent = 'Kamera aktiv – QR-Code vor die Kamera halten.';
     } catch (e) {
       $('toolQrScanMsg').textContent = 'Kamera konnte nicht gestartet werden. Bitte HTTPS und Kamerazugriff prüfen oder die Nummer manuell eingeben.';
@@ -2591,7 +2365,7 @@ body > main ~ * .brand-logo {
     }
     try {
       html5Scanner = new Html5Qrcode('stockCartReader');
-      await startEnhancedScanner(html5Scanner, 'stockCartReader', { facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
+      await html5Scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 }, async decodedText => {
         const scanner = html5Scanner; html5Scanner = null;
         try { await scanner.stop(); scanner.clear(); } catch (e) {}
         addCode(decodedText);
@@ -2957,10 +2731,6 @@ body > main ~ * .brand-logo {
   }
 
   function closeModal() {
-    // Laufende QR-Bildverarbeitung und Animation-Frames sofort beenden.
-    enhancedScannerSession++;
-    stopEnhancedQrAssist();
-    stopEnhancedQrAssist = () => {};
     hide('modal');
 
     if (scanStream) {
@@ -3140,9 +2910,9 @@ body > main ~ * .brand-logo {
       }
 
       html5Scanner = new Html5Qrcode('articleReader');
-      await startEnhancedScanner(html5Scanner, 'articleReader', 
+      await html5Scanner.start(
         { facingMode: 'environment' },
-        getEnhancedScannerConfig(),
+        { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 },
         async decodedText => {
           const code = decodedText;
           const scanner = html5Scanner;
@@ -3413,9 +3183,9 @@ body > main ~ * .brand-logo {
     try {
       html5Scanner = new Html5Qrcode('reader');
 
-      await startEnhancedScanner(html5Scanner, 'reader', 
+      await html5Scanner.start(
         { facingMode: 'environment' },
-        getEnhancedScannerConfig(),
+        { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 },
         async decodedText => {
           const code = decodedText;
           const old = html5Scanner;
@@ -3838,7 +3608,7 @@ body > main ~ * .brand-logo {
         try { html5Scanner.clear(); } catch (e) {}
       }
       html5Scanner = new Html5Qrcode('configQrReader');
-      await startEnhancedScanner(html5Scanner, 'configQrReader', { facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
+      await html5Scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, async decodedText => {
         let data;
         try { data = JSON.parse(decodedText); } catch (e) { $('configQrMsg').textContent = 'Das ist kein GEBA-APP-Einrichtungs-QR-Code.'; return; }
         if (data.type !== 'GEBA-Lager-Config' || !data.url || !data.key) {
@@ -3919,7 +3689,7 @@ body > main ~ * .brand-logo {
     }
     try{
       html5Scanner=new Html5Qrcode('warehouseInventoryReader');
-      await startEnhancedScanner(html5Scanner, 'warehouseInventoryReader', {facingMode:'environment'},getEnhancedScannerConfig(),decodedText=>selectProduct(decodedText),()=>{});
+      await html5Scanner.start({facingMode:'environment'},{fps:10,qrbox:{width:250,height:150},aspectRatio:1.5},decodedText=>selectProduct(decodedText),()=>{});
     }catch(e){
       $('warehouseInventoryScanMsg').textContent='Kamera konnte nicht gestartet werden. Gib den Barcode bitte manuell ein.';
     }
@@ -4113,7 +3883,7 @@ body > main ~ * .brand-logo {
     }
     try {
       html5Scanner = new Html5Qrcode('fleetArticleReader');
-      await startEnhancedScanner(html5Scanner, 'fleetArticleReader', {facingMode:'environment'}, getEnhancedScannerConfig(), async decodedText => {
+      await html5Scanner.start({facingMode:'environment'}, {fps:10, qrbox:{width:250,height:150}, aspectRatio:1.5}, async decodedText => {
         await showProduct(decodedText);
       }, () => {});
     } catch (e) {
@@ -4755,25 +4525,13 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     const yearStart=new Date(Date.UTC(isoYear,0,1));
     const weekNo=Math.ceil((((isoDate-yearStart)/86400000)+1)/7);
     const weekLabel=$('employeeWeekLabel');if(weekLabel)weekLabel.textContent='KW '+String(weekNo).padStart(2,'0')+' / '+isoYear;
-    // Mitarbeiter und Lehrlinge bilden zwei feste Bereiche. Innerhalb jedes
-    // Bereichs bleibt die Reihenfolge manuell verschiebbar.
-    const storedPeople=readEmployeeMaster();
-    const workers=storedPeople.filter(person=>!person.apprentice);
-    const apprentices=storedPeople.filter(person=>person.apprentice);
-    const people=[...workers,...apprentices];
-    if(people.some((person,index)=>person.name!==storedPeople[index]?.name||person.apprentice!==storedPeople[index]?.apprentice)){
-      saveEmployeeMaster(people);
-    }
+    const people=readEmployeeMaster();
     const rows=readEmployeePlan();
     const statusMap={planned:['X','planned'],sick:['K','sick'],open:['?','open'],vacation:['U','vacation'],school:['S','school']};
     let html='<div class="employee-week-wrap employee-desktop"><table class="employee-week"><thead><tr><th class="week-number">KW: '+weekNo+'</th>'+days.map(d=>'<th>'+d.toLocaleDateString('de-DE',{weekday:'long'})+'</th>').join('')+'</tr><tr><th></th>'+days.map(d=>'<th>'+d.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+'</th>').join('')+'</tr></thead><tbody>';
     let mobile='<div class="employee-mobile"><div class="employee-mobile-week">Kalenderwoche '+weekNo+' · '+days[0].toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+'–'+days[4].toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+'</div>';
     people.forEach((person,index)=>{
-      const group=person.apprentice?apprentices:workers;
-      const groupIndex=group.findIndex(item=>item.name===person.name);
-      const canMoveUp=groupIndex>0;
-      const canMoveDown=groupIndex<group.length-1;
-      const moveControls='<div class="employee-order-controls"><button type="button" class="employee-order-btn" data-employee-move="up" data-employee-index="'+index+'" title="Mitarbeiter nach oben" aria-label="'+escapeHtml(person.name)+' nach oben" '+(!canMoveUp?'disabled':'')+'>▲</button><button type="button" class="employee-order-btn" data-employee-move="down" data-employee-index="'+index+'" title="Mitarbeiter nach unten" aria-label="'+escapeHtml(person.name)+' nach unten" '+(!canMoveDown?'disabled':'')+'>▼</button></div>';
+      const moveControls='<div class="employee-order-controls"><button type="button" class="employee-order-btn" data-employee-move="up" data-employee-index="'+index+'" title="Mitarbeiter nach oben" aria-label="'+escapeHtml(person.name)+' nach oben" '+(index===0||people[index-1].apprentice!==person.apprentice?'disabled':'')+'>▲</button><button type="button" class="employee-order-btn" data-employee-move="down" data-employee-index="'+index+'" title="Mitarbeiter nach unten" aria-label="'+escapeHtml(person.name)+' nach unten" '+(index===people.length-1||people[index+1].apprentice!==person.apprentice?'disabled':'')+'>▼</button></div>';
       if(person.apprentice&&(!index||!people[index-1].apprentice)){
         html+='<tr class="apprentice-start"><td colspan="6" style="background:#888;height:8px;padding:0"></td></tr>';
         mobile+='<div class="employee-mobile-apprentice">Lehrlinge</div>';
@@ -4981,10 +4739,7 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     const people=readEmployeeMaster();
     const index=Number(move.dataset.employeeIndex);
     const next=index+(move.dataset.employeeMove==='up'?-1:1);
-    if(!people[index]||!people[next])return;
-    // Die graue Trennlinie bleibt fest zwischen Mitarbeitern und Lehrlingen.
-    // Innerhalb des jeweiligen Bereichs kann jede Person einzeln verschoben werden.
-    if(people[index].apprentice!==people[next].apprentice)return;
+    if(!people[index]||!people[next]||people[index].apprentice!==people[next].apprentice)return;
     [people[index],people[next]]=[people[next],people[index]];
     saveEmployeeMaster(people);renderEmployeePlan();
   });
