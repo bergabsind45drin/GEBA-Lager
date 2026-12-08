@@ -1255,6 +1255,21 @@ body > main ~ * .brand-logo {
   let editingImageData = [null, null, null];
   let scanStream = null;
   let html5Scanner = null;
+
+  // Einheitliche, verbesserte Kameraeinstellungen für alle Scanner:
+  // hohe native Auflösung und vollständiges Kamerabild statt eines kleinen qrbox-Ausschnitts.
+  // So bleiben auch kleine QR-Codes im Randbereich sichtbar und werden mit mehr Bilddetails gelesen.
+  function getEnhancedScannerConfig() {
+    return {
+      fps: 15,
+      disableFlip: false,
+      videoConstraints: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }
+    };
+  }
   let showOnlyLow = false;
   let toolIssues = [];
   let toolCart = [];
@@ -1748,7 +1763,7 @@ body > main ~ * .brand-logo {
         html5Scanner = null;
       }
       html5Scanner = new Html5Qrcode('toolQrReader');
-      await html5Scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, decodedText => accept(decodedText), () => {});
+      await html5Scanner.start({ facingMode: 'environment' }, getEnhancedScannerConfig(), decodedText => accept(decodedText), () => {});
       $('toolQrScanMsg').textContent = 'Kamera aktiv – QR-Code vor die Kamera halten.';
     } catch (e) {
       $('toolQrScanMsg').textContent = 'Kamera konnte nicht gestartet werden. Bitte HTTPS und Kamerazugriff prüfen oder die Nummer manuell eingeben.';
@@ -2365,7 +2380,7 @@ body > main ~ * .brand-logo {
     }
     try {
       html5Scanner = new Html5Qrcode('stockCartReader');
-      await html5Scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 }, async decodedText => {
+      await html5Scanner.start({ facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
         const scanner = html5Scanner; html5Scanner = null;
         try { await scanner.stop(); scanner.clear(); } catch (e) {}
         addCode(decodedText);
@@ -2912,7 +2927,7 @@ body > main ~ * .brand-logo {
       html5Scanner = new Html5Qrcode('articleReader');
       await html5Scanner.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 },
+        getEnhancedScannerConfig(),
         async decodedText => {
           const code = decodedText;
           const scanner = html5Scanner;
@@ -3185,7 +3200,7 @@ body > main ~ * .brand-logo {
 
       await html5Scanner.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 },
+        getEnhancedScannerConfig(),
         async decodedText => {
           const code = decodedText;
           const old = html5Scanner;
@@ -3608,7 +3623,7 @@ body > main ~ * .brand-logo {
         try { html5Scanner.clear(); } catch (e) {}
       }
       html5Scanner = new Html5Qrcode('configQrReader');
-      await html5Scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, async decodedText => {
+      await html5Scanner.start({ facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
         let data;
         try { data = JSON.parse(decodedText); } catch (e) { $('configQrMsg').textContent = 'Das ist kein GEBA-APP-Einrichtungs-QR-Code.'; return; }
         if (data.type !== 'GEBA-Lager-Config' || !data.url || !data.key) {
@@ -3689,7 +3704,7 @@ body > main ~ * .brand-logo {
     }
     try{
       html5Scanner=new Html5Qrcode('warehouseInventoryReader');
-      await html5Scanner.start({facingMode:'environment'},{fps:10,qrbox:{width:250,height:150},aspectRatio:1.5},decodedText=>selectProduct(decodedText),()=>{});
+      await html5Scanner.start({facingMode:'environment'},getEnhancedScannerConfig(),decodedText=>selectProduct(decodedText),()=>{});
     }catch(e){
       $('warehouseInventoryScanMsg').textContent='Kamera konnte nicht gestartet werden. Gib den Barcode bitte manuell ein.';
     }
@@ -3883,7 +3898,7 @@ body > main ~ * .brand-logo {
     }
     try {
       html5Scanner = new Html5Qrcode('fleetArticleReader');
-      await html5Scanner.start({facingMode:'environment'}, {fps:10, qrbox:{width:250,height:150}, aspectRatio:1.5}, async decodedText => {
+      await html5Scanner.start({facingMode:'environment'}, getEnhancedScannerConfig(), async decodedText => {
         await showProduct(decodedText);
       }, () => {});
     } catch (e) {
