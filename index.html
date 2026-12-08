@@ -8,6 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
 :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17211d;background:#f3f8fc}
@@ -1270,6 +1271,103 @@ body > main ~ * .brand-logo {
       }
     };
   }
+
+  // Zusätzliche QR-Erkennung direkt aus dem Live-Kamerabild.
+  // html5-qrcode bleibt parallel aktiv und erkennt weiterhin Barcodes.
+  function startEnhancedQrAssist(readerId, onDecoded) {
+    if (!window.jsQR) return () => {};
+    let active = true;
+    let frameId = 0;
+    let lastScan = 0;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+
+    const stop = () => {
+      active = false;
+      if (frameId) cancelAnimationFrame(frameId);
+    };
+
+    const scanFrame = timestamp => {
+      if (!active) return;
+      const video = document.querySelector('#' + readerId + ' video');
+      if (!video || !video.isConnected) {
+        frameId = requestAnimationFrame(scanFrame);
+        return;
+      }
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || timestamp - lastScan < 140) {
+        frameId = requestAnimationFrame(scanFrame);
+        return;
+      }
+      lastScan = timestamp;
+
+      // Große Bilder etwas verkleinern, kleine Bilder unverändert lassen.
+      const maxSide = 1600;
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      try {
+        const original = context.getImageData(0, 0, canvas.width, canvas.height);
+        let result = jsQR(original.data, original.width, original.height, { inversionAttempts: 'attemptBoth' });
+
+        // Zweiter Durchlauf: lokale Kontrastschwächen durch Kontrast + leichte
+        // Helligkeitsanhebung ausgleichen, ohne das Kamerabild zu verändern.
+        if (!result) {
+          const enhanced = new Uint8ClampedArray(original.data);
+          for (let i = 0; i < enhanced.length; i += 4) {
+            for (let channel = 0; channel < 3; channel++) {
+              enhanced[i + channel] = Math.max(0, Math.min(255,
+                (enhanced[i + channel] - 128) * 1.55 + 128 + 10
+              ));
+            }
+          }
+          result = jsQR(enhanced, original.width, original.height, { inversionAttempts: 'attemptBoth' });
+        }
+
+        // Dritter Durchlauf: stärkerer Kontrast für sehr blasse QR-Codes.
+        if (!result) {
+          const highContrast = new Uint8ClampedArray(original.data);
+          for (let i = 0; i < highContrast.length; i += 4) {
+            for (let channel = 0; channel < 3; channel++) {
+              highContrast[i + channel] = Math.max(0, Math.min(255,
+                (highContrast[i + channel] - 128) * 2.0 + 128 + 18
+              ));
+            }
+          }
+          result = jsQR(highContrast, original.width, original.height, { inversionAttempts: 'attemptBoth' });
+        }
+
+        if (result && result.data) {
+          stop();
+          onDecoded(result.data);
+          return;
+        }
+      } catch (e) {
+        // Ein einzelner fehlerhafter Frame soll den laufenden Scanner nicht beenden.
+      }
+
+      frameId = requestAnimationFrame(scanFrame);
+    };
+
+    frameId = requestAnimationFrame(scanFrame);
+    return stop;
+  }
+
+  // Vereinheitlicht beide Decoder und verhindert doppelte Treffer.
+  async function startEnhancedScanner(scanner, readerId, cameraConfig, scannerConfig, onSuccess, onError) {
+    let delivered = false;
+    let stopQrAssist = () => {};
+    const deliver = decodedText => {
+      if (delivered) return;
+      delivered = true;
+      stopQrAssist();
+      onSuccess(decodedText);
+    };
+
+    await scanner.start(cameraConfig, scannerConfig, deliver, onError);
+    if (!delivered) stopQrAssist = startEnhancedQrAssist(readerId, deliver);
+  }
   let showOnlyLow = false;
   let toolIssues = [];
   let toolCart = [];
@@ -1763,7 +1861,7 @@ body > main ~ * .brand-logo {
         html5Scanner = null;
       }
       html5Scanner = new Html5Qrcode('toolQrReader');
-      await html5Scanner.start({ facingMode: 'environment' }, getEnhancedScannerConfig(), decodedText => accept(decodedText), () => {});
+      await startEnhancedScanner(html5Scanner, 'toolQrReader', { facingMode: 'environment' }, getEnhancedScannerConfig(), decodedText => accept(decodedText), () => {});
       $('toolQrScanMsg').textContent = 'Kamera aktiv – QR-Code vor die Kamera halten.';
     } catch (e) {
       $('toolQrScanMsg').textContent = 'Kamera konnte nicht gestartet werden. Bitte HTTPS und Kamerazugriff prüfen oder die Nummer manuell eingeben.';
@@ -2380,7 +2478,7 @@ body > main ~ * .brand-logo {
     }
     try {
       html5Scanner = new Html5Qrcode('stockCartReader');
-      await html5Scanner.start({ facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
+      await startEnhancedScanner(html5Scanner, 'stockCartReader', { facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
         const scanner = html5Scanner; html5Scanner = null;
         try { await scanner.stop(); scanner.clear(); } catch (e) {}
         addCode(decodedText);
@@ -2925,7 +3023,7 @@ body > main ~ * .brand-logo {
       }
 
       html5Scanner = new Html5Qrcode('articleReader');
-      await html5Scanner.start(
+      await startEnhancedScanner(html5Scanner, 'articleReader', 
         { facingMode: 'environment' },
         getEnhancedScannerConfig(),
         async decodedText => {
@@ -3198,7 +3296,7 @@ body > main ~ * .brand-logo {
     try {
       html5Scanner = new Html5Qrcode('reader');
 
-      await html5Scanner.start(
+      await startEnhancedScanner(html5Scanner, 'reader', 
         { facingMode: 'environment' },
         getEnhancedScannerConfig(),
         async decodedText => {
@@ -3623,7 +3721,7 @@ body > main ~ * .brand-logo {
         try { html5Scanner.clear(); } catch (e) {}
       }
       html5Scanner = new Html5Qrcode('configQrReader');
-      await html5Scanner.start({ facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
+      await startEnhancedScanner(html5Scanner, 'configQrReader', { facingMode: 'environment' }, getEnhancedScannerConfig(), async decodedText => {
         let data;
         try { data = JSON.parse(decodedText); } catch (e) { $('configQrMsg').textContent = 'Das ist kein GEBA-APP-Einrichtungs-QR-Code.'; return; }
         if (data.type !== 'GEBA-Lager-Config' || !data.url || !data.key) {
@@ -3704,7 +3802,7 @@ body > main ~ * .brand-logo {
     }
     try{
       html5Scanner=new Html5Qrcode('warehouseInventoryReader');
-      await html5Scanner.start({facingMode:'environment'},getEnhancedScannerConfig(),decodedText=>selectProduct(decodedText),()=>{});
+      await startEnhancedScanner(html5Scanner, 'warehouseInventoryReader', {facingMode:'environment'},getEnhancedScannerConfig(),decodedText=>selectProduct(decodedText),()=>{});
     }catch(e){
       $('warehouseInventoryScanMsg').textContent='Kamera konnte nicht gestartet werden. Gib den Barcode bitte manuell ein.';
     }
@@ -3898,7 +3996,7 @@ body > main ~ * .brand-logo {
     }
     try {
       html5Scanner = new Html5Qrcode('fleetArticleReader');
-      await html5Scanner.start({facingMode:'environment'}, getEnhancedScannerConfig(), async decodedText => {
+      await startEnhancedScanner(html5Scanner, 'fleetArticleReader', {facingMode:'environment'}, getEnhancedScannerConfig(), async decodedText => {
         await showProduct(decodedText);
       }, () => {});
     } catch (e) {
