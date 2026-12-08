@@ -4711,13 +4711,25 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     const yearStart=new Date(Date.UTC(isoYear,0,1));
     const weekNo=Math.ceil((((isoDate-yearStart)/86400000)+1)/7);
     const weekLabel=$('employeeWeekLabel');if(weekLabel)weekLabel.textContent='KW '+String(weekNo).padStart(2,'0')+' / '+isoYear;
-    const people=readEmployeeMaster();
+    // Mitarbeiter und Lehrlinge bilden zwei feste Bereiche. Innerhalb jedes
+    // Bereichs bleibt die Reihenfolge manuell verschiebbar.
+    const storedPeople=readEmployeeMaster();
+    const workers=storedPeople.filter(person=>!person.apprentice);
+    const apprentices=storedPeople.filter(person=>person.apprentice);
+    const people=[...workers,...apprentices];
+    if(people.some((person,index)=>person.name!==storedPeople[index]?.name||person.apprentice!==storedPeople[index]?.apprentice)){
+      saveEmployeeMaster(people);
+    }
     const rows=readEmployeePlan();
     const statusMap={planned:['X','planned'],sick:['K','sick'],open:['?','open'],vacation:['U','vacation'],school:['S','school']};
     let html='<div class="employee-week-wrap employee-desktop"><table class="employee-week"><thead><tr><th class="week-number">KW: '+weekNo+'</th>'+days.map(d=>'<th>'+d.toLocaleDateString('de-DE',{weekday:'long'})+'</th>').join('')+'</tr><tr><th></th>'+days.map(d=>'<th>'+d.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+'</th>').join('')+'</tr></thead><tbody>';
     let mobile='<div class="employee-mobile"><div class="employee-mobile-week">Kalenderwoche '+weekNo+' · '+days[0].toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+'–'+days[4].toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})+'</div>';
     people.forEach((person,index)=>{
-      const moveControls='<div class="employee-order-controls"><button type="button" class="employee-order-btn" data-employee-move="up" data-employee-index="'+index+'" title="Mitarbeiter nach oben" aria-label="'+escapeHtml(person.name)+' nach oben" '+(index===0||people[index-1].apprentice!==person.apprentice?'disabled':'')+'>▲</button><button type="button" class="employee-order-btn" data-employee-move="down" data-employee-index="'+index+'" title="Mitarbeiter nach unten" aria-label="'+escapeHtml(person.name)+' nach unten" '+(index===people.length-1||people[index+1].apprentice!==person.apprentice?'disabled':'')+'>▼</button></div>';
+      const group=person.apprentice?apprentices:workers;
+      const groupIndex=group.findIndex(item=>item.name===person.name);
+      const canMoveUp=groupIndex>0;
+      const canMoveDown=groupIndex<group.length-1;
+      const moveControls='<div class="employee-order-controls"><button type="button" class="employee-order-btn" data-employee-move="up" data-employee-index="'+index+'" title="Mitarbeiter nach oben" aria-label="'+escapeHtml(person.name)+' nach oben" '+(!canMoveUp?'disabled':'')+'>▲</button><button type="button" class="employee-order-btn" data-employee-move="down" data-employee-index="'+index+'" title="Mitarbeiter nach unten" aria-label="'+escapeHtml(person.name)+' nach unten" '+(!canMoveDown?'disabled':'')+'>▼</button></div>';
       if(person.apprentice&&(!index||!people[index-1].apprentice)){
         html+='<tr class="apprentice-start"><td colspan="6" style="background:#888;height:8px;padding:0"></td></tr>';
         mobile+='<div class="employee-mobile-apprentice">Lehrlinge</div>';
@@ -4925,7 +4937,10 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     const people=readEmployeeMaster();
     const index=Number(move.dataset.employeeIndex);
     const next=index+(move.dataset.employeeMove==='up'?-1:1);
-    if(!people[index]||!people[next]||people[index].apprentice!==people[next].apprentice)return;
+    if(!people[index]||!people[next])return;
+    // Die graue Trennlinie bleibt fest zwischen Mitarbeitern und Lehrlingen.
+    // Innerhalb des jeweiligen Bereichs kann jede Person einzeln verschoben werden.
+    if(people[index].apprentice!==people[next].apprentice)return;
     [people[index],people[next]]=[people[next],people[index]];
     saveEmployeeMaster(people);renderEmployeePlan();
   });
