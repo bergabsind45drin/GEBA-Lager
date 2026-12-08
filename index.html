@@ -1294,7 +1294,7 @@ body > main ~ * .brand-logo {
         frameId = requestAnimationFrame(scanFrame);
         return;
       }
-      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || timestamp - lastScan < 140) {
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || timestamp - lastScan < 220) {
         frameId = requestAnimationFrame(scanFrame);
         return;
       }
@@ -1336,6 +1336,58 @@ body > main ~ * .brand-logo {
             }
           }
           result = jsQR(highContrast, original.width, original.height, { inversionAttempts: 'attemptBoth' });
+        }
+
+        // Vierter Durchlauf speziell für Laser-/Aluminiumgravuren:
+        // Graustufen + lokale adaptive Schwelle gleichen ungleichmäßige
+        // Beleuchtung und schwachen Kontrast zwischen Gravur und Metall aus.
+        if (!result) {
+          const width = original.width;
+          const height = original.height;
+          const pixelCount = width * height;
+          const gray = new Uint8Array(pixelCount);
+          const integral = new Float64Array((width + 1) * (height + 1));
+
+          for (let y = 0; y < height; y++) {
+            let rowSum = 0;
+            for (let x = 0; x < width; x++) {
+              const i = (y * width + x) * 4;
+              const value = Math.round(
+                original.data[i] * 0.299 +
+                original.data[i + 1] * 0.587 +
+                original.data[i + 2] * 0.114
+              );
+              gray[y * width + x] = value;
+              rowSum += value;
+              integral[(y + 1) * (width + 1) + (x + 1)] =
+                integral[y * (width + 1) + (x + 1)] + rowSum;
+            }
+          }
+
+          const thresholded = new Uint8ClampedArray(pixelCount * 4);
+          const radius = Math.max(8, Math.round(Math.min(width, height) * 0.018));
+          const bias = 7;
+          for (let y = 0; y < height; y++) {
+            const y0 = Math.max(0, y - radius);
+            const y1 = Math.min(height - 1, y + radius);
+            for (let x = 0; x < width; x++) {
+              const x0 = Math.max(0, x - radius);
+              const x1 = Math.min(width - 1, x + radius);
+              const stride = width + 1;
+              const sum =
+                integral[(y1 + 1) * stride + (x1 + 1)] -
+                integral[y0 * stride + (x1 + 1)] -
+                integral[(y1 + 1) * stride + x0] +
+                integral[y0 * stride + x0];
+              const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+              const mean = sum / area;
+              const v = gray[y * width + x] < mean - bias ? 0 : 255;
+              const i = (y * width + x) * 4;
+              thresholded[i] = thresholded[i + 1] = thresholded[i + 2] = v;
+              thresholded[i + 3] = 255;
+            }
+          }
+          result = jsQR(thresholded, width, height, { inversionAttempts: 'attemptBoth' });
         }
 
         if (result && result.data) {
