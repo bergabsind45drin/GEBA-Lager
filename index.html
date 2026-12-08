@@ -109,6 +109,38 @@ body.dark-mode .order-btn{background:#5b4a18!important;color:#fff0b3!important;b
  #modal .order-list-modal .order-list-group th:nth-child(4){width:26%}
  #modal .order-list-modal .order-list-group .row button{flex:1 1 100%;white-space:normal}
 }
+
+/* Scanner: mobilfreundliche Vorschau, ohne übergroße Kamerabilder */
+#toolQrReader,#stockCartReader,#articleReader,#reader,#configQrReader,#warehouseInventoryReader,#fleetArticleReader{
+  width:100%;height:min(38dvh,340px);min-height:190px;max-height:340px;
+  background:#080808;border-radius:12px;overflow:hidden;position:relative;
+}
+#toolQrReader video,#stockCartReader video,#articleReader video,#reader video,#configQrReader video,#warehouseInventoryReader video,#fleetArticleReader video{
+  width:100%!important;height:100%!important;max-width:100%;max-height:100%;
+  object-fit:contain!important;background:#080808;
+}
+#toolQrReader canvas,#stockCartReader canvas,#articleReader canvas,#reader canvas,#configQrReader canvas,#warehouseInventoryReader canvas,#fleetArticleReader canvas{max-width:100%}
+#modal .modal-card>.row:first-child{
+  position:sticky;top:-20px;z-index:20;background:inherit;
+  padding:8px 0;margin-top:-8px;border-bottom:1px solid #d7e6f5;
+}
+#modalTitle{min-width:0;flex:1}
+#closeModal{flex:0 0 auto;position:relative;z-index:21;min-height:42px}
+@media(max-width:700px){
+  #modal{align-items:flex-start;padding:0;overflow-y:auto}
+  #modal .modal-card{
+    width:100%;max-height:100dvh;height:auto;min-height:100dvh;
+    overflow-y:auto;overscroll-behavior:contain;
+    border-radius:0;padding:12px 12px calc(18px + env(safe-area-inset-bottom));
+  }
+  #modal .modal-card>.row:first-child{top:-12px;margin:-12px -12px 10px;padding:12px}
+  #modalTitle{font-size:1.05rem}
+  #closeModal{padding:8px 10px;font-size:.82rem;min-height:42px}
+  #toolQrReader,#stockCartReader,#articleReader,#reader,#configQrReader,#warehouseInventoryReader,#fleetArticleReader{
+    height:34dvh;min-height:190px;max-height:300px;
+  }
+}
+
 footer{padding:10px 0 28px;color:#65736b;font-size:.82rem}
 @media print {
   @page { size: A4 portrait; margin: 14mm; }
@@ -1223,7 +1255,7 @@ body > main ~ * .brand-logo {
   <div class="modal-card">
     <div class="row" style="justify-content:space-between">
       <h2 id="modalTitle">Aktion</h2>
-      <button id="closeModal" class="secondary smallbtn">Schließen</button>
+      <button type="button" id="closeModal" class="secondary smallbtn">Schließen ✕</button>
     </div>
     <div id="modalContent"></div>
   </div>
@@ -1256,6 +1288,8 @@ body > main ~ * .brand-logo {
   let editingImageData = [null, null, null];
   let scanStream = null;
   let html5Scanner = null;
+  let stopEnhancedQrAssist = () => {};
+  let enhancedScannerSession = 0;
 
   // Einheitliche, verbesserte Kameraeinstellungen für alle Scanner:
   // hohe native Auflösung und vollständiges Kamerabild statt eines kleinen qrbox-Ausschnitts.
@@ -1266,8 +1300,8 @@ body > main ~ * .brand-logo {
       disableFlip: false,
       videoConstraints: {
         facingMode: { ideal: 'environment' },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
       }
     };
   }
@@ -1294,14 +1328,14 @@ body > main ~ * .brand-logo {
         frameId = requestAnimationFrame(scanFrame);
         return;
       }
-      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || timestamp - lastScan < 220) {
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight || timestamp - lastScan < 300) {
         frameId = requestAnimationFrame(scanFrame);
         return;
       }
       lastScan = timestamp;
 
       // Große Bilder etwas verkleinern, kleine Bilder unverändert lassen.
-      const maxSide = 1600;
+      const maxSide = 1100;
       const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
       canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
       canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
@@ -1342,13 +1376,13 @@ body > main ~ * .brand-logo {
         // mittig gehalten wird, bekommt der QR-Code dadurch mehr Pixel pro Modul.
         // Der Ausschnitt wird vergrößert, ohne die Kamera oder das Originalbild zu verändern.
         if (!result) {
-          const cropX = Math.round(original.width * 0.10);
-          const cropY = Math.round(original.height * 0.10);
-          const cropW = Math.max(1, Math.round(original.width * 0.80));
-          const cropH = Math.max(1, Math.round(original.height * 0.80));
+          const cropX = Math.round(original.width * 0.125);
+          const cropY = Math.round(original.height * 0.125);
+          const cropW = Math.max(1, Math.round(original.width * 0.75));
+          const cropH = Math.max(1, Math.round(original.height * 0.75));
           const roiCanvas = document.createElement('canvas');
-          roiCanvas.width = cropW * 2;
-          roiCanvas.height = cropH * 2;
+          roiCanvas.width = Math.round(cropW * 1.5);
+          roiCanvas.height = Math.round(cropH * 1.5);
           const roiContext = roiCanvas.getContext('2d', { willReadFrequently: true });
           roiContext.imageSmoothingEnabled = true;
           roiContext.imageSmoothingQuality = 'high';
@@ -1429,17 +1463,23 @@ body > main ~ * .brand-logo {
 
   // Vereinheitlicht beide Decoder und verhindert doppelte Treffer.
   async function startEnhancedScanner(scanner, readerId, cameraConfig, scannerConfig, onSuccess, onError) {
+    const session = ++enhancedScannerSession;
     let delivered = false;
-    let stopQrAssist = () => {};
+    stopEnhancedQrAssist();
+    stopEnhancedQrAssist = () => {};
     const deliver = decodedText => {
-      if (delivered) return;
+      if (delivered || session !== enhancedScannerSession) return;
       delivered = true;
-      stopQrAssist();
+      stopEnhancedQrAssist();
+      stopEnhancedQrAssist = () => {};
       onSuccess(decodedText);
     };
 
     await scanner.start(cameraConfig, scannerConfig, deliver, onError);
-    if (!delivered) stopQrAssist = startEnhancedQrAssist(readerId, deliver);
+    // Wurde das Fenster während des Kamera-Starts geschlossen, keine neue
+    // Hintergrund-Erkennung mehr starten.
+    if (session !== enhancedScannerSession || delivered) return;
+    stopEnhancedQrAssist = startEnhancedQrAssist(readerId, deliver);
   }
   let showOnlyLow = false;
   let toolIssues = [];
@@ -2917,6 +2957,10 @@ body > main ~ * .brand-logo {
   }
 
   function closeModal() {
+    // Laufende QR-Bildverarbeitung und Animation-Frames sofort beenden.
+    enhancedScannerSession++;
+    stopEnhancedQrAssist();
+    stopEnhancedQrAssist = () => {};
     hide('modal');
 
     if (scanStream) {
