@@ -1648,8 +1648,10 @@ body > main ~ * .brand-logo {
       .reduce((n, p) => n + Number(p.quantity || 0), 0)
       .toLocaleString('de-DE');
 
+    // Muss mit Lagerstatus und Bestellliste übereinstimmen:
+    // Jeder Artikel auf oder unter Mindestbestand zählt als nachzubestellen.
     const reorderCount = products.filter(
-      p => !p.reorder_snoozed && Number(p.quantity) <= Number(p.min_quantity || 0)
+      p => Number(p.quantity) <= Number(p.min_quantity || 0)
     ).length;
     $('lowCount').textContent = reorderCount;
     const reorderBadge = $('inventoryReorderBadge');
@@ -3252,12 +3254,10 @@ body > main ~ * .brand-logo {
   function buildOrderGroups() {
     const groups = new Map();
     products.forEach(product => {
-      // Dieselbe Grundregel wie bei der Anzeige "Nachbestellen" verwenden:
-      // Jeder nicht zurückgestellte Artikel mit Bestand <= Mindestbestand
-      // muss in der Hersteller-Bestellliste erscheinen.
-      // Nach einem Wareneingang bleibt der Artikel weiterhin zurückgestellt,
-      // bis eine neue Entnahme ihn wieder bestellpflichtig macht.
-      if (product.reorder_snoozed) return;
+      // Exakt dieselbe Grundregel wie in der Lageransicht verwenden:
+      // Jeder Artikel mit Bestand <= Mindestbestand muss in der Bestellliste
+      // erscheinen. Ein früher gesetztes Zurückstellen darf ihn nicht
+      // ausblenden, solange der Bestand weiterhin nachbestellpflichtig ist.
       const current = Number(product.quantity || 0);
       const minimum = Number(product.min_quantity || 0);
       if (current > minimum) return;
