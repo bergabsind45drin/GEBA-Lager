@@ -3246,25 +3246,33 @@ body > main ~ * .brand-logo {
     const value = String(sku || '').trim();
     // Herstellerkennung steht am Anfang der Artikelnummer, z. B. "RKK - 234234" oder "WÜ 2342342-".
     const match = value.match(/^([A-Za-zÄÖÜäöüß]+)\s*(?=[\s\-–—]*\d)/u);
-    return match ? match[1].toLocaleUpperCase('de-DE') : 'Ohne Herstellerkennung';
+    return match ? match[1].toLocaleUpperCase('de-DE') : 'Sonstige Hersteller';
   }
 
   function buildOrderGroups() {
     const groups = new Map();
     products.forEach(product => {
-      // Nach einem Wareneingang bleibt der Artikel aus der Bestellliste,
-      // auch wenn nur eine Teilmenge eingebucht wurde und der Mindestbestand
-      // noch nicht wieder erreicht ist.
+      // Dieselbe Grundregel wie bei der Anzeige "Nachbestellen" verwenden:
+      // Jeder nicht zurückgestellte Artikel mit Bestand <= Mindestbestand
+      // muss in der Hersteller-Bestellliste erscheinen.
+      // Nach einem Wareneingang bleibt der Artikel weiterhin zurückgestellt,
+      // bis eine neue Entnahme ihn wieder bestellpflichtig macht.
       if (product.reorder_snoozed) return;
       const current = Number(product.quantity || 0);
       const minimum = Number(product.min_quantity || 0);
-      const target = Number(product.target_quantity ?? minimum);
-      const toOrder = current <= minimum ? Math.max(0, target - current) : 0;
-      if (!(toOrder > 0)) return;
-      const packSize = Number(product.pack_size ?? 1);
+      if (current > minimum) return;
+
+      // Ungültige/leere Verpackungsgrößen dürfen einen Artikel nicht aus
+      // der Bestellliste entfernen; in diesem Fall wird stückweise bestellt.
+      const configuredPackSize = Number(product.pack_size ?? 1);
+      const packSize = Number.isFinite(configuredPackSize) && configuredPackSize > 0
+        ? configuredPackSize : 1;
+      const target = Math.max(minimum, Number(product.target_quantity ?? minimum));
+      // Auch bei Bestand exakt auf Mindestniveau mindestens eine Packung
+      // aufführen, damit die Bestellliste mit dem Nachbestell-Zähler übereinstimmt.
+      const toOrder = Math.max(target - current, packSize);
       const packUnit = String(product.pack_unit || 'Karton');
-      if (!(packSize > 0) || !Number.isFinite(packSize)) return;
-      const packs = Math.ceil(toOrder / packSize);
+      const packs = Math.max(1, Math.ceil(toOrder / packSize));
       const manufacturer = manufacturerFromSku(product.sku);
       if (!groups.has(manufacturer)) groups.set(manufacturer, []);
       groups.get(manufacturer).push({
@@ -3285,8 +3293,8 @@ body > main ~ * .brand-logo {
       });
     });
     return [...groups.entries()].sort((a, b) => {
-      if (a[0] === 'Ohne Herstellerkennung') return 1;
-      if (b[0] === 'Ohne Herstellerkennung') return -1;
+      if (a[0] === 'Sonstige Hersteller') return 1;
+      if (b[0] === 'Sonstige Hersteller') return -1;
       return a[0].localeCompare(b[0], 'de');
     }).map(([manufacturer, items]) => [manufacturer, items.sort((a, b) => a.sku.localeCompare(b.sku, 'de'))]);
   }
