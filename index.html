@@ -3769,7 +3769,7 @@ body > main ~ * .brand-logo {
       show('fleetInventoryMsg'); return;
     }
     fleetVehicles = v.data || []; fleetAssignments = a.data || [];
-    renderFleetVehicles(); renderFleetSelects(); renderFleetAssignments();
+    renderFleetVehicles(); renderFleetSelects(); renderFleetAssignments(); renderFleetActiveInventory();
   }
   function renderFleetVehicles() {
     $('fleetVehiclesList').innerHTML = fleetVehicles.length ? '<div class="table-wrap"><table><thead><tr><th>Fahrzeug</th><th>Kennzeichen</th><th>Notiz</th>' + (currentRole === 'office' ? '<th>Aktion</th>' : '') + '</tr></thead><tbody>' + fleetVehicles.map(v => `<tr><td data-label="Fahrzeug"><strong>${escapeHtml(v.name)}</strong></td><td data-label="Kennzeichen">${escapeHtml(v.license_plate || '–')}</td><td data-label="Notiz">${escapeHtml(v.notes || '–')}</td>${currentRole === 'office' ? `<td data-label="Aktion"><div class="row"><button type="button" class="secondary smallbtn" data-edit-fleet-vehicle="${v.id}">Bearbeiten</button>${editorMode ? `<button type="button" class="danger smallbtn" data-delete-fleet-vehicle="${v.id}">Löschen</button>` : ''}</div></td>` : ''}</tr>`).join('') + '</tbody></table></div>' : '<p class="muted">Noch keine Fahrzeuge angelegt.</p>';
@@ -4697,7 +4697,19 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('fleetCreateTab').onclick = () => showFleetTab('create');
   $('fleetCountTab').onclick = () => showFleetTab('count');
   $('fleetActiveInventoryTab').onclick = () => showFleetTab('active');
-  $('fleetActiveInventoryRefreshBtn').onclick = loadFleetInventory;
+  $('fleetActiveInventoryRefreshBtn').onclick = async () => {
+    const btn = $('fleetActiveInventoryRefreshBtn');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '↻ Wird aktualisiert …';
+    try {
+      await loadFleetInventory();
+      renderFleetActiveInventory();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  };
   $('saveFleetVehicleBtn').onclick = saveFleetVehicle;
   $('fleetVehiclesList').addEventListener('click', event => {
     const editButton = event.target.closest('[data-edit-fleet-vehicle]');
