@@ -1034,6 +1034,7 @@ body > main ~ * .brand-logo {
           <div class="row" style="gap:8px;margin-bottom:14px">
             <button type="button" id="fleetCreateTab">Fahrzeuge anlegen</button>
             <button type="button" id="fleetCountTab" class="secondary">Fahrzeuge zählen</button>
+            <button type="button" id="fleetActiveInventoryTab" class="secondary">Aktive Inventur</button>
             <button type="button" id="fleetExportBtn" class="secondary">⇩ Inventur Export</button>
             <button type="button" id="fleetResetBtn" class="danger">↻ Zurücksetzen</button>
           </div>
@@ -1058,6 +1059,11 @@ body > main ~ * .brand-logo {
               <div class="wide"><button type="button" id="saveFleetCountBtn">＋ Artikel dem Fahrzeug zuordnen</button></div>
             </div>
             <div id="fleetAssignmentsList" style="margin-top:16px"><p class="muted">Bitte zuerst ein Fahrzeug auswählen.</p></div>
+          </div>
+          <div id="fleetActiveInventoryPanel" class="hidden">
+            <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h3>Aktive Inventur – gebuchte Artikel je Fahrzeug</h3><button type="button" id="fleetActiveInventoryRefreshBtn" class="secondary smallbtn">↻ Aktualisieren</button></div>
+            <p class="muted">Hier siehst du alle Artikel, die bereits einem Fahrzeug zugeordnet wurden.</p>
+            <div id="fleetActiveInventoryList" class="muted">Inventurdaten werden geladen …</div>
           </div>
           <div id="fleetInventoryMsg" class="msg hidden"></div>
       </section>
@@ -1555,7 +1561,7 @@ body > main ~ * .brand-logo {
     ]);
     if (v.error || a.error) { notify('Fahrzeuginventur konnte nicht geladen werden: ' + (v.error || a.error).message, true); return; }
     fleetVehicles = v.data || []; fleetAssignments = a.data || []; syncLastRun = Date.now();
-    renderFleetVehicles(); renderFleetSelects(); renderFleetAssignments();
+    renderFleetVehicles(); renderFleetSelects(); renderFleetAssignments(); renderFleetActiveInventory();
     show('fleetCountPanel'); hide('fleetCreatePanel');
   }
 
@@ -3792,6 +3798,23 @@ body > main ~ * .brand-logo {
     const selected = products.find(p => p.id === ps.value);
     if ($('fleetSelectedProduct')) $('fleetSelectedProduct').innerHTML = selected ? `<strong>Ausgewählt:</strong> ${escapeHtml(selected.name)}` : 'Noch kein Artikel ausgewählt.';
   }
+  function renderFleetActiveInventory() {
+    const target = $('fleetActiveInventoryList');
+    if (!target) return;
+    const rows = [...fleetAssignments].sort((a,b) => {
+      const av = fleetVehicles.find(v => v.id === a.vehicle_id)?.name || '';
+      const bv = fleetVehicles.find(v => v.id === b.vehicle_id)?.name || '';
+      return av.localeCompare(bv, 'de') || String(a.products?.name || '').localeCompare(String(b.products?.name || ''), 'de');
+    });
+    if (!rows.length) {
+      target.innerHTML = '<p class="muted">Aktuell wurden noch keine Artikel auf Fahrzeuge gebucht.</p>';
+      return;
+    }
+    target.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Fahrzeug</th><th>Kennzeichen</th><th>Artikel</th><th>Artikelnummer</th><th>Gebuchte Menge</th><th>Notiz</th></tr></thead><tbody>' + rows.map(a => {
+      const vehicle = fleetVehicles.find(v => v.id === a.vehicle_id);
+      return `<tr><td data-label="Fahrzeug"><strong>${escapeHtml(vehicle?.name || 'Unbekanntes Fahrzeug')}</strong></td><td data-label="Kennzeichen">${escapeHtml(vehicle?.license_plate || '–')}</td><td data-label="Artikel">${escapeHtml(a.products?.name || 'Artikel')}</td><td data-label="Artikelnummer">${escapeHtml(a.products?.sku || '–')}</td><td data-label="Gebuchte Menge">${Number(a.quantity || 0).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Notiz">${escapeHtml(a.notes || '–')}</td></tr>`;
+    }).join('') + '</tbody></table></div>';
+  }
   function renderFleetAssignments() {
     const vehicleId = $('fleetSelectVehicle').value;
     if (!vehicleId) { $('fleetAssignmentsList').innerHTML = '<p class="muted">Bitte zuerst ein Fahrzeug auswählen.</p>'; return; }
@@ -4664,8 +4687,17 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   });
   $('openFleetInventoryBtn').onclick = async () => { showMainView('fleet'); await loadFleetInventory(); };
   $('fleetHomeBtn').onclick = () => showMainView('home');
-  $('fleetCreateTab').onclick = () => { show('fleetCreatePanel'); hide('fleetCountPanel'); $('fleetCreateTab').classList.remove('secondary'); $('fleetCountTab').classList.add('secondary'); };
-  $('fleetCountTab').onclick = () => { hide('fleetCreatePanel'); show('fleetCountPanel'); $('fleetCountTab').classList.remove('secondary'); $('fleetCreateTab').classList.add('secondary'); renderFleetSelects(); renderFleetAssignments(); };
+  function showFleetTab(tab) {
+    const panels = {create:'fleetCreatePanel', count:'fleetCountPanel', active:'fleetActiveInventoryPanel'};
+    Object.entries(panels).forEach(([key,id]) => $(id).classList.toggle('hidden', key !== tab));
+    [['create','fleetCreateTab'],['count','fleetCountTab'],['active','fleetActiveInventoryTab']].forEach(([key,id]) => $(id).classList.toggle('secondary', key !== tab));
+    if (tab === 'count') { renderFleetSelects(); renderFleetAssignments(); }
+    if (tab === 'active') renderFleetActiveInventory();
+  }
+  $('fleetCreateTab').onclick = () => showFleetTab('create');
+  $('fleetCountTab').onclick = () => showFleetTab('count');
+  $('fleetActiveInventoryTab').onclick = () => showFleetTab('active');
+  $('fleetActiveInventoryRefreshBtn').onclick = loadFleetInventory;
   $('saveFleetVehicleBtn').onclick = saveFleetVehicle;
   $('fleetVehiclesList').addEventListener('click', event => {
     const editButton = event.target.closest('[data-edit-fleet-vehicle]');
