@@ -975,7 +975,15 @@ body > main ~ * .brand-logo {
 
     <section id="vehiclesView" class="hidden">
       <div class="row view-heading"><button id="vehiclesHomeBtn" class="secondary smallbtn">← Übersicht</button><h2>🚐 Firmenfahrzeuge</h2></div>
-      <section class="panel" style="margin-top:16px">
+      <nav id="vehicleRecordTabs" class="employee-plan-tabs" role="tablist" aria-label="Fahrzeugregister" style="display:flex;flex-direction:row;gap:8px;margin-top:16px">
+        <button id="vehicleManageOpenBtn" class="employee-plan-tab active" type="button" role="tab" aria-selected="true">🚐 Fahrzeuge verwalten</button>
+        <button id="vehicleCreateOpenBtn" class="employee-plan-tab" type="button" role="tab" aria-selected="false">＋ Fahrzeuge anlegen</button>
+      </nav>
+      <section id="vehicleManagePanel" class="panel vehicle-overview-panel" style="margin-top:12px">
+        <div class="row" style="justify-content:space-between;align-items:center"><h3>Fahrzeugübersicht</h3><button type="button" id="refreshVehicleRecordsBtn" class="secondary smallbtn">↻ Aktualisieren</button></div>
+        <div id="vehicleRecordsList" class="muted">Fahrzeuge werden geladen …</div>
+      </section>
+      <section id="vehicleCreatePanel" class="panel hidden" style="margin-top:12px">
         <h3 id="vehicleRecordFormTitle">Fahrzeug anlegen</h3>
         <form id="vehicleRecordForm" class="tool-form">
           <input type="hidden" id="vehicleRecordId">
@@ -997,10 +1005,6 @@ body > main ~ * .brand-logo {
           <div class="field"><label for="vrOdometer">Kilometerstand</label><input id="vrOdometer" type="number" min="0" step="1" placeholder="z. B. 125000"></div>
           <div class="wide row" style="gap:8px"><button type="submit" id="saveVehicleRecordBtn">＋ Fahrzeug speichern</button><button type="button" id="cancelVehicleEditBtn" class="secondary hidden">Abbrechen</button></div>
         </form>
-      </section>
-      <section class="panel vehicle-overview-panel" style="margin-top:16px">
-        <div class="row" style="justify-content:space-between;align-items:center"><h3>Fahrzeugübersicht</h3><button type="button" id="refreshVehicleRecordsBtn" class="secondary smallbtn">↻ Aktualisieren</button></div>
-        <div id="vehicleRecordsList" class="muted">Fahrzeuge werden geladen …</div>
       </section>
     </section>
 
@@ -1515,6 +1519,7 @@ body > main ~ * .brand-logo {
     $('fleetHomeBtn').classList.toggle('hidden', false);
     $('fleetCreateTab').classList.toggle('hidden', isMonteur);
     $('fleetExportBtn').classList.toggle('hidden', isMonteur);
+    $('warehouseInventoryExportBtn').classList.toggle('hidden', isMonteur);
     $('fleetResetBtn').classList.toggle('hidden', isMonteur);
     $('fleetCreatePanel').classList.toggle('hidden', isMonteur);
     if (isMonteur) {
@@ -3734,6 +3739,7 @@ body > main ~ * .brand-logo {
     await loadWarehouseInventory(); notify('Alle erfassten Lager-Inventurwerte wurden zurückgesetzt.');
   }
   function exportWarehouseInventory() {
+    if (currentRole !== 'office') return notify('Der Inventur-Export ist nur für Büro-Mitarbeiter erlaubt.', true);
     const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
     const counted=new Map(warehouseInventoryRows.map(r=>[r.product_id,r]));
     const rows=[['Artikel','Artikelnummer','Barcode','Lagerort','Systembestand','Gezählte Menge','Differenz','Einheit','Notiz','Erfasst von']];
@@ -3934,6 +3940,7 @@ body > main ~ * .brand-logo {
   }
 
   function exportFleetInventory() {
+    if (currentRole !== 'office') return notify('Der Inventur-Export ist nur für Büro-Mitarbeiter erlaubt.', true);
     const csvCell = value => {
       const text = String(value ?? '');
       return '"' + text.replace(/"/g, '""') + '"';
@@ -4009,6 +4016,16 @@ body > main ~ * .brand-logo {
       return !Number.isNaN(due.getTime()) && due <= limit;
     });
   }
+  function showVehicleRecordSection(section) {
+    const manage = section !== 'create';
+    $('vehicleManagePanel').classList.toggle('hidden', !manage);
+    $('vehicleCreatePanel').classList.toggle('hidden', manage);
+    $('vehicleManageOpenBtn').classList.toggle('active', manage);
+    $('vehicleCreateOpenBtn').classList.toggle('active', !manage);
+    $('vehicleManageOpenBtn').setAttribute('aria-selected', manage ? 'true' : 'false');
+    $('vehicleCreateOpenBtn').setAttribute('aria-selected', manage ? 'false' : 'true');
+    if (manage) resetVehicleRecordForm();
+  }
   function updateVehicleAlertBadge() {
     const count = vehicleRecords.reduce((total, vehicle) => total + vehicleDueDates(vehicle).length, 0);
     const badge = $('vehicleAlertBadge');
@@ -4035,6 +4052,7 @@ body > main ~ * .brand-logo {
     hide('cancelVehicleEditBtn');
   }
   function editVehicleRecord(id) {
+    showVehicleRecordSection('create');
     const v = vehicleRecords.find(x => String(x.id) === String(id)); if (!v) return;
     $('vehicleRecordId').value = v.id;
     vehicleRecordFields.forEach(([key,field]) => { $(field).value = v[key] == null ? '' : String(v[key]); });
@@ -4055,7 +4073,7 @@ body > main ~ * .brand-logo {
     const id = $('vehicleRecordId').value;
     const result = id ? await client.from('fleet_vehicles').update(payload).eq('id',id) : await client.from('fleet_vehicles').insert({...payload,created_by:currentUser.id});
     if (result.error) return notify('Fahrzeug konnte nicht gespeichert werden: ' + result.error.message, true);
-    resetVehicleRecordForm(); await loadVehicleRecords(); notify(id ? 'Fahrzeugdaten wurden aktualisiert.' : 'Firmenfahrzeug wurde angelegt.');
+    resetVehicleRecordForm(); showVehicleRecordSection('manage'); await loadVehicleRecords(); notify(id ? 'Fahrzeugdaten wurden aktualisiert.' : 'Firmenfahrzeug wurde angelegt.');
   }
   async function deleteVehicleRecord(id) {
     if (!editorMode) return notify('Firmenfahrzeuge können nur im Editor-Modus gelöscht werden.', true);
@@ -4585,7 +4603,7 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     else if (view === 'maintenance') show('maintenanceView');
     else if (view === 'inventory') show('inventoryView');
     else if (view === 'tools') show('toolView');
-    else if (view === 'vehicles') show('vehiclesView');
+    else if (view === 'vehicles') { show('vehiclesView'); showVehicleRecordSection('manage'); }
     else if (view === 'fleet') show('fleetInventoryView');
     else show('homeView');
     window.scrollTo(0, 0);
@@ -4621,6 +4639,8 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
 
   $('openVehiclesBtn').onclick = async () => { showMainView('vehicles'); await loadVehicleRecords(); };
   $('vehiclesHomeBtn').onclick = () => showMainView('home');
+  $('vehicleManageOpenBtn').onclick = () => showVehicleRecordSection('manage');
+  $('vehicleCreateOpenBtn').onclick = () => { resetVehicleRecordForm(); showVehicleRecordSection('create'); };
   $('vehicleRecordForm').addEventListener('submit', saveVehicleRecord);
   $('cancelVehicleEditBtn').onclick = resetVehicleRecordForm;
   $('refreshVehicleRecordsBtn').onclick = loadVehicleRecords;
