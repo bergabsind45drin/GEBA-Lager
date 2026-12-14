@@ -1384,7 +1384,7 @@ body > main ~ * .brand-logo {
         } else {
           if (changedTables.includes('products')) {
             const {data,error} = await client.from('products')
-              .select('id,name,sku,barcode,quantity,unit').order('name').limit(1001);
+              .select('id,name,sku,barcode,quantity,unit,location').order('name').limit(1001);
             if (!error) products = data || [];
           }
           await loadFleetInventory();
@@ -1510,16 +1510,19 @@ body > main ~ * .brand-logo {
     $('openInventoryBtn').classList.toggle('hidden', isMonteur);
     $('openToolsBtn').classList.toggle('hidden', isMonteur);
     $('openFleetInventoryBtn').classList.toggle('hidden', false);
-    $('openWarehouseInventoryBtn').classList.toggle('hidden', isMonteur);
-    $('fleetHomeBtn').classList.toggle('hidden', isMonteur);
+    $('openWarehouseInventoryBtn').classList.toggle('hidden', false);
+    $('fleetHomeBtn').classList.toggle('hidden', false);
     $('fleetCreateTab').classList.toggle('hidden', isMonteur);
     $('fleetExportBtn').classList.toggle('hidden', isMonteur);
     $('fleetResetBtn').classList.toggle('hidden', isMonteur);
     $('fleetCreatePanel').classList.toggle('hidden', isMonteur);
     if (isMonteur) {
-      showMainView('fleet'); hide('fleetCreatePanel'); show('fleetCountPanel');
+      // Monteure starten in der Übersicht und können beide Inventuren öffnen.
+      showMainView('home');
+      hide('fleetCreatePanel'); show('fleetCountPanel');
       $('fleetCountTab').classList.add('hidden');
       await loadFleetForMonteur();
+      await loadWarehouseInventory();
     } else {
       $('fleetCountTab').classList.remove('hidden');
       // Ein echter App-Start bzw. ein Neuladen beginnt immer im Homescreen.
@@ -3640,7 +3643,7 @@ body > main ~ * .brand-logo {
 
 
   async function loadWarehouseInventory() {
-    if (!client || !currentUser || currentRole !== 'office') return;
+    if (!client || !currentUser || !['office','monteur'].includes(currentRole)) return;
     const [p,c] = await Promise.all([
       client.from('products').select('id,name,sku,barcode,quantity,unit,location').order('name').limit(1001),
       client.from('warehouse_inventory').select('id,product_id,quantity,notes,counted_by,updated_at').order('updated_at',{ascending:false})
@@ -3704,7 +3707,7 @@ body > main ~ * .brand-logo {
   }
 
   async function saveWarehouseCount(productId) {
-    if(currentRole!=='office')return notify('Keine Berechtigung.',true);
+    if(!['office','monteur'].includes(currentRole))return notify('Keine Berechtigung.',true);
     const input=$('warehouseQty_'+productId), qty=Number(input?.value);
     if(!input||input.value.trim()===''||!Number.isFinite(qty)||qty<0)return notify('Bitte eine gültige gezählte Menge eingeben.',true);
     const payload={product_id:productId,quantity:qty,notes:$('warehouseNote_'+productId)?.value.trim()||null,counted_by:getInventoryRecorderName(),updated_by:currentUser.id};
@@ -4573,7 +4576,7 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   }
 
   function showMainView(view) {
-    if (currentRole === 'monteur' && view !== 'fleet') view = 'fleet';
+    if (currentRole === 'monteur' && !['home','fleet','warehouseInventory'].includes(view)) view = 'home';
     activeView = view || 'home';
     hide('homeView'); hide('inventoryView'); hide('toolView'); hide('vehiclesView'); hide('fleetInventoryView'); hide('warehouseInventoryView'); hide('maintenanceView'); hide('employeePlanView');
     if (view === 'employeePlan') { show('employeePlanView'); renderEmployeePlan(); }
