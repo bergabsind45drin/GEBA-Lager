@@ -5217,9 +5217,27 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
       saveEmployeePlan(rows);renderEmployeePlan();
     });
     select.addEventListener('keydown',e=>{
+      // Schnelle Tastaturkürzel: Status mit einem Tastendruck übernehmen.
+      // Dadurch ist die Zelle sofort gespeichert und die nächste Zelle direkt anklickbar.
+      const key=e.key.toLocaleLowerCase('de-DE');
+      const shortcuts={
+        'x':'planned',
+        'k':'sick',
+        '?':'open',
+        'u':'vacation',
+        's':'school'
+      };
+      if(Object.prototype.hasOwnProperty.call(shortcuts,key)){
+        e.preventDefault();
+        e.stopPropagation();
+        select.value=shortcuts[key];
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+        return;
+      }
       // Minus-Taste setzt die Zelle direkt auf "Kein Eintrag" zurück.
       if(e.key==='-'||e.key==='–'||e.key==='−'){
         e.preventDefault();
+        e.stopPropagation();
         if(select.value!==''){
           select.value='';
           select.dispatchEvent(new Event('change',{bubbles:true}));
