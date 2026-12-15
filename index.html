@@ -5217,6 +5217,15 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
       saveEmployeePlan(rows);renderEmployeePlan();
     });
     select.addEventListener('keydown',e=>{
+      // Minus-Taste setzt die Zelle direkt auf "Kein Eintrag" zurück.
+      if(e.key==='-'||e.key==='–'||e.key==='−'){
+        e.preventDefault();
+        if(select.value!==''){
+          select.value='';
+          select.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+        return;
+      }
       if(e.key==='Escape'){e.preventDefault();renderEmployeePlan();}
     });
   });
