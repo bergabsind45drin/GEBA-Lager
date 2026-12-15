@@ -1244,7 +1244,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         </section>
         <section class="panel">
           <div class="row employee-week-nav-row" style="justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Übersicht</h3><div class="employee-week-nav" aria-label="Kalenderwoche auswählen"><button type="button" id="employeeWeekPrev" class="secondary smallbtn" aria-label="Vorherige Kalenderwoche" title="Vorherige Kalenderwoche">‹</button><strong id="employeeWeekLabel" aria-live="polite">Kalenderwoche</strong><button type="button" id="employeeWeekNext" class="secondary smallbtn" aria-label="Nächste Kalenderwoche" title="Nächste Kalenderwoche">›</button><button type="button" id="employeeWeekCurrent" class="smallbtn" title="Zur aktuellen Kalenderwoche">Heute</button></div><input id="employeePlanFilterDate" type="hidden" aria-label="Ausgewählte Kalenderwoche"></div>
-          <div class="row" style="gap:8px;margin:12px 0;flex-wrap:wrap"><span class="employee-status-legend planned">Grün: Eingeplant</span><span class="employee-status-legend sick">Gelb: Krank</span><span class="employee-status-legend open">Rot: Offen</span><span class="employee-status-legend vacation">Blau: Urlaub</span><span class="employee-status-legend school">Lila: Schule</span></div>
+          <div class="row" style="gap:8px;margin:12px 0;flex-wrap:wrap"><span class="employee-status-legend planned" style="background:#d9f7df;color:#176b2c;border:1px solid #8bd49a">Grün: Eingeplant</span><span class="employee-status-legend sick" style="background:#fff2b8;color:#765600;border:1px solid #e7cf62">Gelb: Krank</span><span class="employee-status-legend open" style="background:#ffe0e0;color:#a21d1d;border:1px solid #f0a3a3">Rot: Offen</span><span class="employee-status-legend vacation" style="background:#dceeff;color:#075b9b;border:1px solid #91c7f2">Blau: Urlaub</span><span class="employee-status-legend school" style="background:#7030a0;color:#fff;border:1px solid #57217f">Lila: Schule</span></div>
           <div id="employeePlanList"></div>
         </section>
       </section>
@@ -5190,7 +5190,11 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     [people[index],people[next]]=[people[next],people[index]];
     saveEmployeeMaster(people);renderEmployeePlan();
   });
-  $('employeePlanList').addEventListener('click',e=>{
+  // Zellen bereits beim Pointer-Down öffnen: Auf Touch-Geräten wird ein
+  // nachfolgendes click-Event gelegentlich unterdrückt/verzögert, wenn Fokus
+  // und native Select-Menüs wechseln. Pointer-Down ist dafür zuverlässiger.
+  $('employeePlanList').addEventListener('pointerdown',e=>{
+    if(e.button!==undefined && e.button!==0)return;
     let cell=e.target.closest('[data-employee-cell]');
     if(!cell)return;
     // Es darf immer nur eine Zelle gleichzeitig geöffnet sein. Beim Wechsel
@@ -5220,6 +5224,14 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     // damit sie auch funktionieren, wenn ein Browser den nativen Select-Popup
     // kurz schließt und den Fokus dabei vom Select wegnimmt.
   });
+  // Tastaturbedienung: Enter/Leertaste auf fokussierter mobiler Zelle.
+  $('employeePlanList').addEventListener('click',e=>{
+    const cell=e.target.closest('[data-employee-cell]');
+    if(!cell || cell.querySelector('select'))return;
+    // Maus-/Touch-Klicks wurden bereits beim pointerdown verarbeitet.
+    if(e.detail===0)cell.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));
+  });
+
   // Robuste Tastatursteuerung für die Mitarbeiterplanung:
   // Der Listener auf document-Ebene erkennt Tasten auch dann, wenn der native
   // Dropdown-Popup den Fokus kurzzeitig auf body zurücksetzt.
