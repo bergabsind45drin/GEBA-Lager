@@ -1138,6 +1138,42 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
 }
 </style>
 
+
+<style id="warehouse-inventory-filter-styles">
+  .warehouse-inventory-filters{
+    display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+    margin:12px 0 16px;padding:5px;
+    background:#edf5fd;border:1px solid #d5e5f5;border-radius:14px;
+    width:fit-content;max-width:100%;
+  }
+  .warehouse-inventory-filters .warehouse-filter-btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    min-height:38px;padding:8px 14px;border-radius:10px;
+    font-weight:700;white-space:nowrap;
+  }
+  .warehouse-inventory-filters .warehouse-filter-btn span{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:21px;height:21px;padding:0 6px;border-radius:999px;
+    background:rgba(255,255,255,.22);font-size:11px;font-weight:800;
+  }
+  .warehouse-inventory-filters .warehouse-filter-btn.secondary span{
+    background:#dceafa;color:#174b7a;
+  }
+  body.dark-mode .warehouse-inventory-filters{
+    background:#1b2b40;border-color:#354b65;
+  }
+  body.dark-mode .warehouse-inventory-filters .warehouse-filter-btn.secondary{
+    background:#293b52;color:#e3edf8;border-color:#49617d;
+  }
+  body.dark-mode .warehouse-inventory-filters .warehouse-filter-btn.secondary span{
+    background:#3a526e;color:#edf5ff;
+  }
+  @media(max-width:600px){
+    .warehouse-inventory-filters{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+    .warehouse-inventory-filters .warehouse-filter-btn{padding:8px 6px;font-size:13px}
+  }
+</style>
+
 </head>
 <body>
 <header>
@@ -1328,6 +1364,11 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         <div id="warehouseInventoryProgress" aria-live="polite">
           <div><span id="warehouseInventoryProgressText">0/0 Artikel gezählt</span></div>
           <div id="warehouseInventoryProgressBar"><div id="warehouseInventoryProgressFill"></div></div>
+        </div>
+        <div id="warehouseInventoryFilters" class="warehouse-inventory-filters" role="group" aria-label="Lagerinventur filtern">
+          <button type="button" class="warehouse-filter-btn" data-warehouse-filter="all" aria-pressed="true">Alle</button>
+          <button type="button" class="warehouse-filter-btn secondary" data-warehouse-filter="counted" aria-pressed="false">Gezählt <span id="warehouseInventoryCountedFilterCount">0</span></button>
+          <button type="button" class="warehouse-filter-btn secondary" data-warehouse-filter="open" aria-pressed="false">Noch offen <span id="warehouseInventoryOpenFilterCount">0</span></button>
         </div>
         <p class="muted">Erfasse hier den tatsächlich gezählten Bestand der Lagerartikel. Der normale Lagerbestand wird dabei nicht verändert.</p>
         <div id="warehouseInventoryMsg" class="msg hidden"></div>
@@ -3975,13 +4016,29 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     products=p.data||products; warehouseInventoryRows=c.data||[]; syncLastRun = Date.now();
     hide('warehouseInventoryMsg'); renderWarehouseInventory();
   }
+  let warehouseInventoryFilter = 'all';
   function renderWarehouseInventory() {
     const target=$('warehouseInventoryList'); if(!target)return;
     const q=String($('warehouseInventorySearch')?.value||'').trim().toLowerCase();
-    const rows=products.filter(p=>[p.name,p.sku,p.barcode,p.location].some(v=>String(v||'').toLowerCase().includes(q)));
     const counted=new Map(warehouseInventoryRows.map(r=>[r.product_id,r]));
     const totalArticles=products.length;
     const countedArticles=products.filter(p=>counted.has(p.id)).length;
+    const openArticles=Math.max(0,totalArticles-countedArticles);
+    const countedFilterCount=$('warehouseInventoryCountedFilterCount');
+    const openFilterCount=$('warehouseInventoryOpenFilterCount');
+    if(countedFilterCount)countedFilterCount.textContent=String(countedArticles);
+    if(openFilterCount)openFilterCount.textContent=String(openArticles);
+    document.querySelectorAll('[data-warehouse-filter]').forEach(button=>{
+      const active=button.dataset.warehouseFilter===warehouseInventoryFilter;
+      button.classList.toggle('secondary',!active);
+      button.setAttribute('aria-pressed',active?'true':'false');
+    });
+    const rows=products.filter(p=>{
+      const matchesSearch=[p.name,p.sku,p.barcode,p.location].some(v=>String(v||'').toLowerCase().includes(q));
+      const isCounted=counted.has(p.id);
+      const matchesFilter=warehouseInventoryFilter==='all'||(warehouseInventoryFilter==='counted'&&isCounted)||(warehouseInventoryFilter==='open'&&!isCounted);
+      return matchesSearch&&matchesFilter;
+    });
     const progressText=$('warehouseInventoryProgressText');
     const progressFill=$('warehouseInventoryProgressFill');
     if(progressText)progressText.textContent=`${countedArticles}/${totalArticles} Artikel gezählt`;
@@ -4987,6 +5044,12 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('warehouseInventoryExportBtn').onclick = exportWarehouseInventory;
   $('warehouseInventoryResetBtn').onclick = resetWarehouseInventory;
   $('warehouseInventorySearch').addEventListener('input',renderWarehouseInventory);
+  $('warehouseInventoryFilters').addEventListener('click',e=>{
+    const button=e.target.closest('[data-warehouse-filter]');
+    if(!button)return;
+    warehouseInventoryFilter=button.dataset.warehouseFilter;
+    renderWarehouseInventory();
+  });
   $('warehouseInventoryList').addEventListener('click',e=>{
     const save=e.target.closest('[data-save-warehouse-count]'),del=e.target.closest('[data-delete-warehouse-count]');
     if(save)saveWarehouseCount(save.dataset.saveWarehouseCount);
