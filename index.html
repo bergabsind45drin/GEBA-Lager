@@ -5191,8 +5191,18 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     saveEmployeeMaster(people);renderEmployeePlan();
   });
   $('employeePlanList').addEventListener('click',e=>{
-    const cell=e.target.closest('[data-employee-cell]');
-    if(!cell||cell.querySelector('select'))return;
+    let cell=e.target.closest('[data-employee-cell]');
+    if(!cell)return;
+    // Es darf immer nur eine Zelle gleichzeitig geöffnet sein. Beim Wechsel
+    // wird die vorherige Auswahl geschlossen und die Tabelle neu aufgebaut.
+    const activeSelect=$('employeePlanList').querySelector('.employee-cell-select');
+    if(activeSelect && activeSelect.parentElement!==cell){
+      const nameToOpen=cell.dataset.employeeName,dateToOpen=cell.dataset.employeeDate;
+      renderEmployeePlan();
+      cell=Array.from($('employeePlanList').querySelectorAll('[data-employee-cell]')).find(el=>el.dataset.employeeName===nameToOpen&&el.dataset.employeeDate===dateToOpen);
+      if(!cell)return;
+    }
+    if(cell.querySelector('select'))return;
     const name=cell.dataset.employeeName,date=cell.dataset.employeeDate;
     const current=readEmployeePlan().find(x=>x.date===date&&x.name.toLocaleLowerCase('de-DE')===name.toLocaleLowerCase('de-DE'));
     const select=document.createElement('select');select.className='employee-cell-select';select.setAttribute('aria-label','Planung für '+name);
