@@ -5216,37 +5216,40 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
       if(!select.value){if(index>=0)rows.splice(index,1);}else if(index>=0){rows[index].status=select.value;}else{rows.push({id:(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2)),date,name,status:select.value});}
       saveEmployeePlan(rows);renderEmployeePlan();
     });
-    select.addEventListener('keydown',e=>{
-      // Schnelle Tastaturkürzel: Status mit einem Tastendruck übernehmen.
-      // Dadurch ist die Zelle sofort gespeichert und die nächste Zelle direkt anklickbar.
-      const key=e.key.toLocaleLowerCase('de-DE');
-      const shortcuts={
-        'x':'planned',
-        'k':'sick',
-        '?':'open',
-        'u':'vacation',
-        's':'school'
-      };
-      if(Object.prototype.hasOwnProperty.call(shortcuts,key)){
-        e.preventDefault();
-        e.stopPropagation();
-        select.value=shortcuts[key];
-        select.dispatchEvent(new Event('change',{bubbles:true}));
-        return;
-      }
-      // Minus-Taste setzt die Zelle direkt auf "Kein Eintrag" zurück.
-      if(e.key==='-'||e.key==='–'||e.key==='−'){
-        e.preventDefault();
-        e.stopPropagation();
-        if(select.value!==''){
-          select.value='';
-          select.dispatchEvent(new Event('change',{bubbles:true}));
-        }
-        return;
-      }
-      if(e.key==='Escape'){e.preventDefault();renderEmployeePlan();}
-    });
+    // Tastenkürzel werden zentral verarbeitet (siehe document-keydown unten),
+    // damit sie auch funktionieren, wenn ein Browser den nativen Select-Popup
+    // kurz schließt und den Fokus dabei vom Select wegnimmt.
   });
+  // Robuste Tastatursteuerung für die Mitarbeiterplanung:
+  // Der Listener auf document-Ebene erkennt Tasten auch dann, wenn der native
+  // Dropdown-Popup den Fokus kurzzeitig auf body zurücksetzt.
+  document.addEventListener('keydown',e=>{
+    const list=$('employeePlanList');
+    const select=list?.querySelector('.employee-cell-select');
+    if(!select)return;
+    const active=document.activeElement;
+    if(active!==select && active!==document.body && active!==select.parentElement)return;
+    const key=e.key.toLocaleLowerCase('de-DE');
+    const shortcuts={'x':'planned','k':'sick','?':'open','u':'vacation','s':'school'};
+    if(Object.prototype.hasOwnProperty.call(shortcuts,key)){
+      e.preventDefault();e.stopPropagation();
+      select.value=shortcuts[key];
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+      return;
+    }
+    if(e.key==='-'||e.key==='–'||e.key==='−'){
+      e.preventDefault();e.stopPropagation();
+      if(select.value!==''){
+        select.value='';
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      return;
+    }
+    if(e.key==='Escape'){
+      e.preventDefault();e.stopPropagation();renderEmployeePlan();
+    }
+  },true);
+
   $('refreshBtn').onclick = refreshAll;
   $('search').oninput = renderProducts;
 
