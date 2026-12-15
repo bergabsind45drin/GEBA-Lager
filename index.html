@@ -4975,6 +4975,7 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     showMainView('employeePlan');
     showEmployeePlanSection('schedule');
     await loadEmployeeCloud();
+    renderEmployeePlan();
     const today=new Date(); const localDate=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
     if(!$('employeePlanDate').value)$('employeePlanDate').value=localDate;
     if(!$('employeePlanFilterDate').value)$('employeePlanFilterDate').value=localDate;
@@ -4989,7 +4990,7 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     else if (view === 'warehouseInventory') show('warehouseInventoryView');
     else if (view === 'maintenance') show('maintenanceView');
     else if (view === 'inventory') show('inventoryView');
-    else if (view === 'tools') show('toolView');
+    else if (view === 'tools') { show('toolView'); showToolPanel('toolWarehousePanel'); }
     else if (view === 'vehicles') { show('vehiclesView'); showVehicleRecordSection('manage'); }
     else if (view === 'fleet') show('fleetInventoryView');
     else show('homeView');
@@ -5197,12 +5198,17 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     const select=document.createElement('select');select.className='employee-cell-select';select.setAttribute('aria-label','Planung für '+name);
     select.innerHTML='<option value="">– Kein Eintrag –</option><option value="planned">X – Eingeplant</option><option value="sick">K – Krank</option><option value="open">? – Offen</option><option value="vacation">U – Urlaub</option><option value="school">S – Berufsschule</option>';
     select.value=current?.status||'';cell.textContent='';cell.appendChild(select);select.focus();
+    // Auswahl erst nach einer tatsächlichen Änderung schließen. Ein sofortiges
+    // Neurendern bei blur hat native Dropdowns (besonders mobil) gelegentlich
+    // geschlossen, bevor die erste Auswahl übernommen werden konnte.
     select.addEventListener('change',()=>{
       const rows=readEmployeePlan();const index=rows.findIndex(x=>x.date===date&&x.name.toLocaleLowerCase('de-DE')===name.toLocaleLowerCase('de-DE'));
       if(!select.value){if(index>=0)rows.splice(index,1);}else if(index>=0){rows[index].status=select.value;}else{rows.push({id:(crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(16).slice(2)),date,name,status:select.value});}
       saveEmployeePlan(rows);renderEmployeePlan();
     });
-    select.addEventListener('blur',()=>{if(cell.contains(select))renderEmployeePlan();});
+    select.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){e.preventDefault();renderEmployeePlan();}
+    });
   });
   $('refreshBtn').onclick = refreshAll;
   $('search').oninput = renderProducts;
@@ -5360,7 +5366,8 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('toolManageTab').onclick = () => showToolPanel('toolManagePanel');
   $('toolBookingsTab').onclick = () => showToolPanel('toolBookingsPanel');
   $('toolsBody').addEventListener('click', e => { const btn = e.target.closest('button[data-delete-tool]'); if (btn) deleteTool(btn.dataset.deleteTool); });
-  showToolPanel('toolCreatePanel');
+  // Beim Öffnen des Werkzeugbereichs standardmäßig direkt das Werkzeuglager anzeigen.
+  showToolPanel('toolWarehousePanel');
   $('toolIssuesBody').addEventListener('click', e => {
     const btn = e.target.closest('button[data-add-tool-return]');
     if (!btn) return;
