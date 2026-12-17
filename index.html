@@ -4272,14 +4272,49 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const value = String(code || '').trim().toLowerCase();
     const product = products.find(p => [p.barcode, p.sku].some(v => String(v || '').trim().toLowerCase() === value));
     if (!product) { notify('Kein Lagerartikel mit diesem Barcode oder dieser Artikelnummer gefunden.', true); return; }
-    const existing = fleetAssignments.find(a => a.vehicle_id === vehicle_id && a.product_id === product.id);
-    const quantity = Number(existing?.quantity || 0) + Number(quantityToAdd);
-    const payload = {vehicle_id, product_id:product.id, quantity, notes:String(notes || '').trim() || existing?.notes || null, counted_by:getInventoryRecorderName(), updated_by:currentUser.id};
-    const {error} = await client.from('vehicle_inventory').upsert(payload, {onConflict:'vehicle_id,product_id'});
+
+    const addQuantity = Number(quantityToAdd);
+    if (!Number.isFinite(addQuantity) || addQuantity <= 0) { notify('Bitte eine gültige Menge größer 0 eingeben.', true); return; }
+
+    // Immer den aktuellen Stand direkt aus Supabase lesen. Der lokale Cache
+    // fleetAssignments kann nach mehreren schnellen Scans veraltet sein.
+    const {data: existingRows, error: readError} = await client
+      .from('vehicle_inventory')
+      .select('id,quantity,notes')
+      .eq('vehicle_id', vehicle_id)
+      .eq('product_id', product.id);
+    if (readError) { notify('Vorhandene Inventurmenge konnte nicht gelesen werden: ' + readError.message, true); return; }
+
+    const rows = existingRows || [];
+    const existingQuantity = rows.reduce((sum, row) => sum + Number(row.quantity || 0), 0);
+    const quantity = existingQuantity + addQuantity;
+    const existingNotes = rows.find(row => row.notes)?.notes || '';
+    const payload = {
+      quantity,
+      notes: String(notes || '').trim() || existingNotes || null,
+      counted_by: getInventoryRecorderName(),
+      updated_by: currentUser.id
+    };
+
+    let error = null;
+    if (rows.length) {
+      // Einen Datensatz behalten und mögliche ältere Duplikate zusammenführen.
+      const {error: updateError} = await client.from('vehicle_inventory').update(payload).eq('id', rows[0].id);
+      error = updateError;
+      if (!error && rows.length > 1) {
+        const duplicateIds = rows.slice(1).map(row => row.id);
+        const {error: deleteError} = await client.from('vehicle_inventory').delete().in('id', duplicateIds);
+        error = deleteError;
+      }
+    } else {
+      const {error: insertError} = await client.from('vehicle_inventory').insert({vehicle_id, product_id:product.id, ...payload});
+      error = insertError;
+    }
     if (error) { notify('Gescannter Artikel konnte nicht gespeichert werden: ' + error.message, true); return; }
+
     await loadFleetInventory();
     const vehicle = fleetVehicles.find(v => v.id === vehicle_id);
-    notify(`${product.name}: Menge für ${vehicle?.name || 'Fahrzeug'} auf ${quantity} gesetzt.`);
+    notify(`${product.name}: ${addQuantity} hinzugefügt – Gesamtmenge für ${vehicle?.name || 'Fahrzeug'}: ${quantity}.`);
   }
 
   async function scanFleetArticle() {
