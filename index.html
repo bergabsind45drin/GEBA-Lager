@@ -3085,15 +3085,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         for (const code of [product.sku, product.barcode, product.name]) {
           const normalized = normalizePriceArticleNumber(code);
           if (!normalized) continue;
-          // Vollständige Nummer UND Ziffern-Endung registrieren. Damit passen
-          // WÜ - 02341650, WUE02341650 und 02341650 auf denselben Datensatz.
+          // Vollständige Nummer UND alle Ziffernblöcke registrieren.
+          // So funktionieren sowohl "WÜ - 02341650" als auch die verkürzte
+          // Eingabe "02341650" – selbst wenn im Artikelfeld noch Präfixe,
+          // Zusätze oder weitere Nummernteile stehen.
           const keys = new Set([normalized]);
-          const numericSuffix = normalized.match(/(\d+)$/)?.[1];
-          if (numericSuffix) keys.add(numericSuffix);
-          // Zusätzlich Nummernblöcke aus Namen/Bezeichnungen erkennen, falls
-          // hinter der Artikelnummer noch ein beschreibender Text steht.
           const numericBlocks = normalized.match(/\d+/g) || [];
-          if (numericBlocks.length) keys.add(numericBlocks[numericBlocks.length - 1]);
+          for (const numericBlock of numericBlocks) keys.add(numericBlock);
           for (const key of keys) {
             if (!byCode.has(key)) byCode.set(key, []);
             if (!byCode.get(key).some(item => String(item.id) === String(product.id))) {
