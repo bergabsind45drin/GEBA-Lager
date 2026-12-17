@@ -1502,6 +1502,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
           <h2 style="margin:0">Artikelpreise EK pflegen</h2>
           <div class="row" style="gap:8px;flex-wrap:wrap">
             <button type="button" id="priceCsvImportBtn" class="secondary">⇧ CSV-Preise EK importieren</button>
+            <button type="button" id="deleteAllPricesBtn" class="danger hidden">Alle EK-Preise löschen</button>
             <input id="priceCsvFile" type="file" accept=".csv,text/csv" class="hidden">
           </div>
         </div>
@@ -3001,7 +3002,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         <td data-label="Artikel"><strong>${escapeHtml(product.name)}</strong></td>
         <td data-label="Artikelnummer">${escapeHtml(product.sku || product.barcode || '–')}</td>
         <td data-label="Preis EK (€)"><input type="number" min="0" step="0.01" inputmode="decimal" aria-label="Preis EK für ${escapeHtml(product.name)}" data-price-value="${product.id}" value="${productHasPrice(product) ? Number(product.price).toFixed(2) : ''}" placeholder="Preis EK eingeben" style="max-width:150px"></td>
-        <td data-label="Aktion"><button type="button" class="secondary smallbtn" data-save-price="${product.id}">Speichern</button></td>
+        <td data-label="Aktion"><div class="row"><button type="button" class="secondary smallbtn" data-save-price="${product.id}">Speichern</button>${editorMode && currentRole === 'office' && productHasPrice(product) ? `<button type="button" class="danger smallbtn" data-delete-price="${product.id}">Preis löschen</button>` : ''}</div></td>
       </tr>
     `).join('') || '<tr><td colspan="4" class="muted">Keine passenden Artikel gefunden.</td></tr>';
   }
@@ -3020,6 +3021,32 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     renderPrices();
     renderProducts();
     notify(`Preis für „${product.name}“ gespeichert.`);
+  }
+
+  async function deleteProductPrice(productId) {
+    if (currentRole !== 'office' || !editorMode) return notify('EK-Preise können nur im Büro-Editor-Modus gelöscht werden.', true);
+    const product = products.find(item => String(item.id) === String(productId));
+    if (!product || !productHasPrice(product)) return;
+    if (!confirm(`Den EK-Preis für „${product.name}“ wirklich löschen?`)) return;
+    const { error } = await client.from('products').update({ price: null }).eq('id', product.id);
+    if (error) return notify('EK-Preis konnte nicht gelöscht werden: ' + error.message, true);
+    product.price = null;
+    renderPrices();
+    renderProducts();
+    notify(`EK-Preis für „${product.name}“ gelöscht.`);
+  }
+
+  async function deleteAllProductPrices() {
+    if (currentRole !== 'office' || !editorMode) return notify('EK-Preise können nur im Büro-Editor-Modus gelöscht werden.', true);
+    const pricedProducts = products.filter(productHasPrice);
+    if (!pricedProducts.length) return notify('Es sind keine EK-Preise zum Löschen vorhanden.');
+    if (!confirm(`ACHTUNG: Möchtest du wirklich alle ${pricedProducts.length} eingetragenen EK-Preise löschen? Die Artikel selbst bleiben erhalten.`)) return;
+    const { error } = await client.from('products').update({ price: null }).not('price', 'is', null);
+    if (error) return notify('EK-Preise konnten nicht vollständig gelöscht werden: ' + error.message, true);
+    products.forEach(product => { product.price = null; });
+    renderPrices();
+    renderProducts();
+    notify(`Alle ${pricedProducts.length} EK-Preise wurden gelöscht.`);
   }
 
   function normalizePriceArticleNumber(value) {
@@ -3109,6 +3136,9 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     $('editorModeBtn').textContent = enabled ? '🔒 Editor beenden' : '✎ Editor-Modus';
     $('editorModeBtn').classList.toggle('danger', enabled);
     renderMovements();
+    renderPrices();
+    const deleteAllPricesButton = $('deleteAllPricesBtn');
+    if (deleteAllPricesButton) deleteAllPricesButton.classList.toggle('hidden', !(enabled && currentRole === 'office'));
     renderToolIssues();
     renderTools();
     if (typeof renderVehicleRecords === 'function' && $('vehicleRecordsList')) renderVehicleRecords();
@@ -5491,12 +5521,15 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('priceSearch').oninput = renderPrices;
   $('priceFilter').onchange = renderPrices;
   $('pricesBody').addEventListener('click', e => {
+    const deleteButton = e.target.closest('[data-delete-price]');
+    if (deleteButton) return deleteProductPrice(deleteButton.dataset.deletePrice);
     const button = e.target.closest('[data-save-price]');
     if (!button) return;
     const id = button.dataset.savePrice;
     const input = $('pricesBody').querySelector(`[data-price-value="${id}"]`);
     saveProductPrice(id, input?.value);
   });
+  $('deleteAllPricesBtn').onclick = deleteAllProductPrices;
   $('pricesBody').addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     const input = e.target.closest('[data-price-value]');
