@@ -2832,6 +2832,17 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const rawQuery = String(query || '').trim();
     if (!rawQuery) return true;
 
+    // Kurze Zahlenbereiche (z. B. "11-14", "11 - 14") streng und
+    // formatunabhängig suchen. Nur die konkrete Zahlenfolge mit Bindestrich
+    // im selben Feld zählt; getrennte Ziffern in Artikelnummern sind kein Treffer.
+    const shortRange = rawQuery.match(/^(\d{1,3})\s*[-–—]\s*(\d{1,3})$/);
+    if (shortRange) {
+      const left = shortRange[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const right = shortRange[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rangePattern = new RegExp(`(^|[^0-9])${left}\\s*[-–—]\\s*${right}([^0-9]|$)`);
+      return fields.some(field => rangePattern.test(String(product?.[field] || '')));
+    }
+
     // Lagerort-Codes weiterhin segmentweise und gezielt als Präfix erkennen.
     // Diese Sonderregel darf die normale Artikelsuche aber nicht blockieren.
     const isStructuredCode = /\d/.test(rawQuery) && /[-_\s]/.test(rawQuery) && !rawQuery.includes('/');
