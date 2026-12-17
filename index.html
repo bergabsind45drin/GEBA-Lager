@@ -4231,7 +4231,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   async function loadWarehouseInventory() {
     if (!client || !currentUser || !['office','monteur'].includes(currentRole)) return;
     const [p,c] = await Promise.all([
-      client.from('products').select('id,name,sku,barcode,quantity,unit,location').order('name').limit(1001),
+      client.from('products').select('id,name,sku,barcode,quantity,unit,location,price').order('name').limit(1001),
       client.from('warehouse_inventory').select('id,product_id,quantity,notes,counted_by,updated_at').order('updated_at',{ascending:false})
     ]);
     if (p.error || c.error) {
@@ -4269,16 +4269,23 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const progressFill=$('warehouseInventoryProgressFill');
     if(progressText)progressText.textContent=`${countedArticles}/${totalArticles} Artikel gezählt`;
     if(progressFill)progressFill.style.width=(totalArticles?Math.min(100,countedArticles/totalArticles*100):0)+'%';
-    target.innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Artikelnummer</th><th>Lagerort</th><th>Bestand laut System</th><th>Gezählt</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>`+
-      rows.map(p=>{const e=counted.get(p.id);return `<tr>
+    const money=value=>Number(value||0).toLocaleString('de-DE',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2});
+    const totalStockValue=products.reduce((sum,p)=>{
+      const price=p.price!==null&&p.price!==undefined&&p.price!==''&&Number.isFinite(Number(p.price))?Number(p.price):null;
+      return sum+(price===null?0:price*Number(p.quantity||0));
+    },0);
+    target.innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Artikelnummer</th><th>Lagerort</th><th>Bestand laut System</th><th>Preis EK (€)</th><th>Bestandswert (€)</th><th>Gezählt</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>`+
+      rows.map(p=>{const e=counted.get(p.id);const price=p.price!==null&&p.price!==undefined&&p.price!==''&&Number.isFinite(Number(p.price))?Number(p.price):null;const value=price===null?null:price*Number(p.quantity||0);return `<tr>
         <td data-label="Artikel"><strong>${escapeHtml(p.name)}</strong></td>
         <td data-label="Artikelnummer">${escapeHtml(p.sku||p.barcode||'–')}</td>
         <td data-label="Lagerort">${escapeHtml(p.location||'–')}</td>
         <td data-label="Bestand laut System">${Number(p.quantity||0).toLocaleString('de-DE')} ${escapeHtml(p.unit||'Stück')}</td>
+        <td data-label="Preis EK (€)">${price===null?'–':money(price)}</td>
+        <td data-label="Bestandswert (€)">${value===null?'–':money(value)}</td>
         <td data-label="Gezählt"><input id="warehouseQty_${p.id}" type="number" min="0" step="0.01" value="${e?Number(e.quantity):''}" placeholder="Menge" style="width:100%;min-width:85px;padding:9px;border:1px solid #c8dced;border-radius:9px"></td>
         <td data-label="Notiz"><input id="warehouseNote_${p.id}" value="${escapeHtml(e?.notes||'')}" placeholder="Optional" style="width:100%;min-width:100px;padding:9px;border:1px solid #c8dced;border-radius:9px"></td>
         <td data-label="Aktion"><div class="row"><button type="button" class="smallbtn" data-save-warehouse-count="${p.id}">Speichern</button>${editorMode&&e?`<button type="button" class="danger smallbtn" data-delete-warehouse-count="${e.id}">Löschen</button>`:''}</div>${e?`<small class="muted">Erfasst von: ${escapeHtml(e.counted_by||'–')}</small>`:''}</td>
-      </tr>`}).join('')+'</tbody></table></div>':'<p class="muted">Keine passenden Lagerartikel gefunden.</p>';
+      </tr>`}).join('')+'</tbody></table></div>'+`<div class="panel" style="margin-top:12px;text-align:right"><strong>Gesamtwert Bestand: ${money(totalStockValue)}</strong><div class="muted">Berechnet aus Systembestand × Preis EK; Artikel ohne EK-Preis sind nicht enthalten.</div></div>`:'<p class="muted">Keine passenden Lagerartikel gefunden.</p>';
     $('warehouseInventoryResetBtn').classList.toggle('hidden',!editorMode);
   }
   async function scanWarehouseInventoryArticle() {
