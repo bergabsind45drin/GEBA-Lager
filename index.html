@@ -1521,7 +1521,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
             <strong>Importierte Preislisten</strong>
             <span class="muted" id="priceImportListsCount">0 Listen</span>
           </div>
-          <p class="muted" style="margin:6px 0 10px">Jede Liste kann einzeln entfernt werden. Bei Artikeln aus mehreren Listen bleibt der Preis der zuletzt importierten vorhandenen Liste aktiv.</p>
+          <p class="muted" style="margin:6px 0 10px">Importierte Dateien werden hier einzeln aufgeführt. Löschen ist nur im aktivierten Editor-Modus möglich.</p>
           <div id="priceImportLists"><p class="muted">Noch keine importierten Preislisten.</p></div>
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">
@@ -1659,6 +1659,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   let products = [];
   let tools = [];
   let priceImportBatches = [];
+  let priceImportBatchesLoadError = '';
   let movements = [];
   let editingId = null;
   let editingImageData = [null, null, null];
@@ -2997,11 +2998,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       .order('imported_at', { ascending: false });
     if (error) {
       priceImportBatches = [];
+      priceImportBatchesLoadError = error.message || 'Unbekannter Datenbankfehler';
       console.warn('Importierte Preislisten konnten nicht geladen werden:', error.message);
-      const target = $('priceImportLists');
-      if (target) target.innerHTML = '<p class="muted">Preislisten-Verwaltung noch nicht eingerichtet. Bitte die SQL-Erweiterung ausführen.</p>';
+      renderPriceImportBatches();
       return;
     }
+    priceImportBatchesLoadError = '';
     priceImportBatches = data || [];
   }
 
@@ -3010,13 +3012,15 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     if (!target) return;
     const batches = [...priceImportBatches].sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
     $('priceImportListsCount').textContent = `${batches.length} ${batches.length === 1 ? 'Liste' : 'Listen'}`;
-    target.innerHTML = batches.length ? `<div class="table-wrap"><table><thead><tr><th>Datei / Liste</th><th>Importiert am</th><th>Preise</th><th>Aktion</th></tr></thead><tbody>${batches.map(batch => `
+    if (priceImportBatchesLoadError) {
+      target.innerHTML = `<p class="muted">Die Preislisten konnten nicht aus der Datenbank geladen werden: ${escapeHtml(priceImportBatchesLoadError)}. Bitte die SQL-Erweiterung „GEBA-Preislisten-Verwaltung-Datenbank-Update.sql“ in Supabase ausführen und danach die App neu laden.</p>`;
+      return;
+    }
+    target.innerHTML = batches.length ? `<div class="table-wrap"><table><thead><tr><th>Dateiname</th>${editorMode && currentRole === 'office' ? '<th>Aktion</th>' : ''}</tr></thead><tbody>${batches.map(batch => `
       <tr>
-        <td data-label="Datei / Liste"><strong>${escapeHtml(batch.file_name || 'Preisimport')}</strong></td>
-        <td data-label="Importiert am">${batch.imported_at ? new Date(batch.imported_at).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}) : '–'}</td>
-        <td data-label="Preise">${Number(batch.item_count || (Array.isArray(batch.items) ? batch.items.length : 0))}</td>
-        <td data-label="Aktion">${editorMode && currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-price-batch="${escapeHtml(batch.id)}">Liste und Preise löschen</button>` : '<span class="muted">Löschen nur im Büro-Editor</span>'}</td>
-      </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine importierten Preislisten. Neue TXT-/CSV-Importe erscheinen hier automatisch.</p>';
+        <td data-label="Dateiname"><strong>${escapeHtml(batch.file_name || 'Preisimport')}</strong></td>
+        ${editorMode && currentRole === 'office' ? `<td data-label="Aktion"><button type="button" class="danger smallbtn" data-delete-price-batch="${escapeHtml(batch.id)}">Löschen</button></td>` : ''}
+      </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine importierten Preislisten. Nach einem erfolgreichen Import wird hier der Dateiname angezeigt.</p>';
   }
 
   async function deletePriceImportBatch(batchId) {
@@ -3236,8 +3240,10 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
           file_name:file.name || 'Preisimport', item_count:batchItems.length, items:batchItems
         }).select('id,file_name,imported_at,item_count,items').single();
         if (batchError) {
-          errors.push('Preise wurden gespeichert, aber die Importliste konnte nicht angelegt werden: ' + batchError.message);
+          priceImportBatchesLoadError = 'Die Preise wurden gespeichert, aber die Importliste konnte nicht angelegt werden: ' + batchError.message;
+          errors.push(priceImportBatchesLoadError + ' Bitte SQL-Erweiterung in Supabase prüfen.');
         } else {
+          priceImportBatchesLoadError = '';
           priceImportBatches.unshift(batchData);
         }
       }
