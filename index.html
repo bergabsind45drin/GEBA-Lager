@@ -3050,9 +3050,9 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function normalizePriceArticleNumber(value) {
-    // Deutsche Umlaute wie im Artikelstamm üblich transliterieren:
-    // WÜ wird WUE (nicht WU), ß wird ss. Trennzeichen/Leerzeichen ignorieren.
-    return String(value ?? '').trim().toLocaleLowerCase('de-DE')
+    // Erst Unicode vereinheitlichen, damit auch zerlegte Umlaute (U + Trema)
+    // korrekt als UE erkannt werden. Trennzeichen und Leerzeichen ignorieren.
+    return String(value ?? '').trim().normalize('NFC').toLocaleLowerCase('de-DE')
       .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]/g, '');
@@ -3080,18 +3080,25 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
 
       const byCode = new Map();
       for (const product of products) {
-        for (const code of [product.sku, product.barcode]) {
+        // Je nach Datenbestand steht die Artikelnummer in SKU/Barcode oder
+        // wurde beim Anlegen in den Artikelnamen übernommen. Alle drei prüfen.
+        for (const code of [product.sku, product.barcode, product.name]) {
           const normalized = normalizePriceArticleNumber(code);
           if (!normalized) continue;
-          // Sowohl die vollständige Artikelnummer (z. B. WUE02341650)
-          // als auch deren abschließende Ziffernfolge (02341650) registrieren.
-          // So funktionieren CSVs mit und ohne Herstellerpräfix.
+          // Vollständige Nummer UND Ziffern-Endung registrieren. Damit passen
+          // WÜ - 02341650, WUE02341650 und 02341650 auf denselben Datensatz.
           const keys = new Set([normalized]);
           const numericSuffix = normalized.match(/(\d+)$/)?.[1];
           if (numericSuffix) keys.add(numericSuffix);
+          // Zusätzlich Nummernblöcke aus Namen/Bezeichnungen erkennen, falls
+          // hinter der Artikelnummer noch ein beschreibender Text steht.
+          const numericBlocks = normalized.match(/\d+/g) || [];
+          if (numericBlocks.length) keys.add(numericBlocks[numericBlocks.length - 1]);
           for (const key of keys) {
             if (!byCode.has(key)) byCode.set(key, []);
-            byCode.get(key).push(product);
+            if (!byCode.get(key).some(item => String(item.id) === String(product.id))) {
+              byCode.get(key).push(product);
+            }
           }
         }
       }
