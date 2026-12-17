@@ -3089,7 +3089,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       for (let index = 0; index < rows.length; index++) {
         const row = rows[index];
         const code = normalizePriceArticleNumber(row[articleIndex]);
-        const price = parseImportedPrice(row[priceIndex]);
+        // Bei komma-getrennten CSV-Dateien kann ein unquotierter Dezimalpreis
+        // wie 3,50 in zwei Felder zerfallen. Überzählige Felder wieder zum Preis verbinden.
+        const rawPrice = row.length > headers.length && priceIndex >= 0
+          ? row.slice(priceIndex).join(',')
+          : row[priceIndex];
+        const price = parseImportedPrice(rawPrice);
         if (!code) { missing++; continue; }
         if (price === null) { invalid++; continue; }
         const matches = byCode.get(code) || [];
