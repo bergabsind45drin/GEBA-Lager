@@ -3050,8 +3050,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function normalizePriceArticleNumber(value) {
-    return String(value ?? '').toLocaleLowerCase('de-DE').normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    // Deutsche Umlaute wie im Artikelstamm üblich transliterieren:
+    // WÜ wird WUE (nicht WU), ß wird ss. Trennzeichen/Leerzeichen ignorieren.
+    return String(value ?? '').trim().toLocaleLowerCase('de-DE')
+      .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '');
   }
 
   function parseImportedPrice(value) {
@@ -3079,8 +3083,16 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         for (const code of [product.sku, product.barcode]) {
           const normalized = normalizePriceArticleNumber(code);
           if (!normalized) continue;
-          if (!byCode.has(normalized)) byCode.set(normalized, []);
-          byCode.get(normalized).push(product);
+          // Sowohl die vollständige Artikelnummer (z. B. WUE02341650)
+          // als auch deren abschließende Ziffernfolge (02341650) registrieren.
+          // So funktionieren CSVs mit und ohne Herstellerpräfix.
+          const keys = new Set([normalized]);
+          const numericSuffix = normalized.match(/(\d+)$/)?.[1];
+          if (numericSuffix) keys.add(numericSuffix);
+          for (const key of keys) {
+            if (!byCode.has(key)) byCode.set(key, []);
+            byCode.get(key).push(product);
+          }
         }
       }
 
