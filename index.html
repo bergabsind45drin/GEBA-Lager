@@ -3116,7 +3116,16 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         const price = parseImportedPrice(rawPrice);
         if (!code) { missing++; continue; }
         if (price === null) { invalid++; continue; }
-        const matches = byCode.get(code) || [];
+        // Zuerst den vollständigen normalisierten Code verwenden.
+        // Falls der Artikelstamm die Nummer z. B. im Namen mit Zusatztext
+        // speichert, zusätzlich die abschließende Ziffernfolge vergleichen.
+        // So findet WÜ - 02341650 auch einen Datensatz wie
+        // "02341650 Artikelbeschreibung" oder eine SKU ohne Präfix.
+        let matches = byCode.get(code) || [];
+        if (!matches.length) {
+          const numericSuffix = code.match(/(\\d+)$/)?.[1];
+          if (numericSuffix) matches = byCode.get(numericSuffix) || [];
+        }
         const uniqueMatches = [...new Map(matches.map(item => [String(item.id), item])).values()];
         if (!uniqueMatches.length) { missing++; continue; }
         if (uniqueMatches.length > 1) { ambiguous++; continue; }
