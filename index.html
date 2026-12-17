@@ -1516,6 +1516,14 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
             <div id="priceProgressBar" style="height:100%;width:0%;background:var(--primary,#2563eb);border-radius:999px;transition:width .2s"></div>
           </div>
         </div>
+        <div class="panel" style="box-shadow:none;margin:12px 0;padding:12px">
+          <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <strong>Importierte Preislisten</strong>
+            <span class="muted" id="priceImportListsCount">0 Listen</span>
+          </div>
+          <p class="muted" style="margin:6px 0 10px">Jede Liste kann einzeln entfernt werden. Bei Artikeln aus mehreren Listen bleibt der Preis der zuletzt importierten vorhandenen Liste aktiv.</p>
+          <div id="priceImportLists"><p class="muted">Noch keine importierten Preislisten.</p></div>
+        </div>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">
           <input id="priceSearch" type="search" placeholder="Artikelname oder Artikelnummer suchen …" style="flex:1;min-width:220px">
           <select id="priceFilter" aria-label="Preis-EK-Status filtern" style="min-width:190px">
@@ -1650,6 +1658,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   const MONTEUR_LOGIN_URL = 'https://rjdyqjzbqbgemzlqbvba.supabase.co/functions/v1/monteur-login';
   let products = [];
   let tools = [];
+  let priceImportBatches = [];
   let movements = [];
   let editingId = null;
   let editingImageData = [null, null, null];
@@ -2020,6 +2029,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     }
 
     products = p.data || [];
+    await loadPriceImportBatches();
     movements = m.data || [];
     if (ti.error) { notify('Werkzeugausgaben konnten nicht geladen werden: ' + ti.error.message, true); }
     toolIssues = ti.data || [];
@@ -2980,6 +2990,62 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     return product.price !== null && product.price !== undefined && String(product.price).trim() !== '' && Number.isFinite(Number(product.price));
   }
 
+  async function loadPriceImportBatches() {
+    if (!client) return;
+    const { data, error } = await client.from('price_import_batches')
+      .select('id,file_name,imported_at,item_count,items')
+      .order('imported_at', { ascending: false });
+    if (error) {
+      priceImportBatches = [];
+      console.warn('Importierte Preislisten konnten nicht geladen werden:', error.message);
+      const target = $('priceImportLists');
+      if (target) target.innerHTML = '<p class="muted">Preislisten-Verwaltung noch nicht eingerichtet. Bitte die SQL-Erweiterung ausführen.</p>';
+      return;
+    }
+    priceImportBatches = data || [];
+  }
+
+  function renderPriceImportBatches() {
+    const target = $('priceImportLists');
+    if (!target) return;
+    const batches = [...priceImportBatches].sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
+    $('priceImportListsCount').textContent = `${batches.length} ${batches.length === 1 ? 'Liste' : 'Listen'}`;
+    target.innerHTML = batches.length ? `<div class="table-wrap"><table><thead><tr><th>Datei / Liste</th><th>Importiert am</th><th>Preise</th><th>Aktion</th></tr></thead><tbody>${batches.map(batch => `
+      <tr>
+        <td data-label="Datei / Liste"><strong>${escapeHtml(batch.file_name || 'Preisimport')}</strong></td>
+        <td data-label="Importiert am">${batch.imported_at ? new Date(batch.imported_at).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}) : '–'}</td>
+        <td data-label="Preise">${Number(batch.item_count || (Array.isArray(batch.items) ? batch.items.length : 0))}</td>
+        <td data-label="Aktion">${editorMode && currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-price-batch="${escapeHtml(batch.id)}">Liste und Preise löschen</button>` : '<span class="muted">Löschen nur im Büro-Editor</span>'}</td>
+      </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine importierten Preislisten. Neue TXT-/CSV-Importe erscheinen hier automatisch.</p>';
+  }
+
+  async function deletePriceImportBatch(batchId) {
+    if (currentRole !== 'office' || !editorMode) return notify('Preislisten können nur im Büro-Editor-Modus gelöscht werden.', true);
+    const batch = priceImportBatches.find(item => String(item.id) === String(batchId));
+    if (!batch) return;
+    const items = Array.isArray(batch.items) ? batch.items : [];
+    if (!confirm(`Die Preisliste „${batch.file_name}“ mit ${items.length} Preiszuordnungen wirklich löschen? Die betroffenen Artikelpreise werden auf die zuletzt importierte verbleibende Liste oder – falls keine mehr vorhanden ist – auf den vorherigen Preis zurückgesetzt.`)) return;
+    const remaining = priceImportBatches.filter(item => String(item.id) !== String(batchId));
+    const affectedIds = [...new Set(items.map(item => String(item.product_id)))];
+    for (const productId of affectedIds) {
+      const remainingEntries = remaining
+        .filter(list => Array.isArray(list.items))
+        .flatMap(list => list.items.filter(item => String(item.product_id) === productId).map(item => ({...item, imported_at:list.imported_at})))
+        .sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
+      const removedEntry = items.find(item => String(item.product_id) === productId);
+      const nextPrice = remainingEntries.length ? remainingEntries[0].price : (removedEntry?.base_price ?? null);
+      const { error } = await client.from('products').update({price:nextPrice}).eq('id', productId);
+      if (error) return notify(`Preis konnte für Artikel ${productId} nicht zurückgesetzt werden: ${error.message}. Die Liste wurde noch nicht gelöscht.`, true);
+      const product = products.find(item => String(item.id) === productId);
+      if (product) product.price = nextPrice;
+    }
+    const { error: deleteError } = await client.from('price_import_batches').delete().eq('id', batchId);
+    if (deleteError) return notify('Preise wurden zurückgesetzt, aber die Preisliste konnte nicht gelöscht werden: ' + deleteError.message, true);
+    priceImportBatches = remaining;
+    renderPrices(); renderProducts();
+    notify(`Preisliste „${batch.file_name}“ und ihre ${items.length} Preiszuordnungen wurden entfernt.`);
+  }
+
   function renderPrices() {
     const total = products.length;
     const withPrice = products.filter(productHasPrice).length;
@@ -2987,6 +3053,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     $('priceProgressText').textContent = `${withPrice}/${total} Artikel mit Preis EK`;
     $('priceProgressPercent').textContent = `${percent} %`;
     $('priceProgressBar').style.width = `${percent}%`;
+    renderPriceImportBatches();
 
     const query = ($('priceSearch')?.value || '').trim().toLocaleLowerCase('de-DE');
     const filter = $('priceFilter')?.value || 'all';
@@ -3118,6 +3185,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
 
       let updated = 0, missing = 0, invalid = 0, ambiguous = 0;
       const errors = [];
+      const importedItems = [];
+      const batchBaseByProduct = new Map();
+      for (const list of priceImportBatches) {
+        for (const item of (Array.isArray(list.items) ? list.items : [])) {
+          if (!batchBaseByProduct.has(String(item.product_id))) batchBaseByProduct.set(String(item.product_id), item.base_price ?? null);
+        }
+      }
       for (let index = 0; index < rows.length; index++) {
         const row = rows[index];
         const code = normalizePriceArticleNumber(row[articleIndex]);
@@ -3143,13 +3217,29 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         if (!uniqueMatches.length) { missing++; continue; }
         if (uniqueMatches.length > 1) { ambiguous++; continue; }
         const product = uniqueMatches[0];
+        const basePrice = batchBaseByProduct.has(String(product.id)) ? batchBaseByProduct.get(String(product.id)) : (product.price ?? null);
         const { data, error } = await client.from('products').update({ price }).eq('id', product.id).select('id,price').maybeSingle();
         if (error || !data) {
           errors.push(`${code}: ${error?.message || 'keine Schreibberechtigung'}`);
           continue;
         }
         product.price = data.price;
+        importedItems.push({product_id:product.id, article_number:String(row[articleIndex] ?? '').trim(), price:Number(data.price), base_price:basePrice});
         updated++;
+      }
+      if (importedItems.length) {
+        // Pro Artikel nur den zuletzt in dieser Datei gelesenen Preis speichern.
+        const batchItemsByProduct = new Map();
+        importedItems.forEach(item => batchItemsByProduct.set(String(item.product_id), item));
+        const batchItems = [...batchItemsByProduct.values()];
+        const { data: batchData, error: batchError } = await client.from('price_import_batches').insert({
+          file_name:file.name || 'Preisimport', item_count:batchItems.length, items:batchItems
+        }).select('id,file_name,imported_at,item_count,items').single();
+        if (batchError) {
+          errors.push('Preise wurden gespeichert, aber die Importliste konnte nicht angelegt werden: ' + batchError.message);
+        } else {
+          priceImportBatches.unshift(batchData);
+        }
       }
       renderPrices();
       renderProducts();
@@ -5603,6 +5693,10 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     saveProductPrice(id, input?.value);
   });
   $('deleteAllPricesBtn').onclick = deleteAllProductPrices;
+  $('priceImportLists').addEventListener('click', e => {
+    const button = e.target.closest('[data-delete-price-batch]');
+    if (button) deletePriceImportBatch(button.dataset.deletePriceBatch);
+  });
   $('pricesBody').addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     const input = e.target.closest('[data-price-value]');
