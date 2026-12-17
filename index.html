@@ -3414,6 +3414,11 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         <p class="muted" style="margin:0">Beispiel: Lagerbestand in Stück, 50 Stück pro Karton. Die Bestellliste rundet automatisch auf volle Kartons auf.</p>
       </div>
       <div class="field">
+        <label for="fPrice">Preis EK (€)</label>
+        <input id="fPrice" type="text" inputmode="decimal" value="${p.price !== null && p.price !== undefined && p.price !== '' ? Number(p.price).toFixed(2).replace('.', ',') : ''}" placeholder="z. B. 3,50">
+        <p class="muted" style="margin:4px 0 0">Der Preis wird beim Speichern automatisch auch in der Preisliste übernommen.</p>
+      </div>
+      <div class="field">
         <label>Lagerort</label>
         <input id="fLoc" value="${escapeHtml(p.location || '')}" placeholder="Regal A, Fach 2">
       </div>
@@ -3527,8 +3532,16 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       return;
     }
 
+    const rawPrice = ($('fPrice')?.value || '').trim().replace(/\s/g, '').replace(',', '.');
+    const parsedPrice = rawPrice === '' ? null : Number(rawPrice);
+    if (parsedPrice !== null && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+      $('formMsg').textContent = 'Bitte einen gültigen EK-Preis ab 0,00 € eingeben.';
+      return;
+    }
+
     const data = {
       name,
+      price: parsedPrice,
       sku: $('fSku').value.trim() || null,
       barcode: $('fBarcode').value.trim() || null,
       quantity: Number($('fQty').value || 0),
