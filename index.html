@@ -3123,7 +3123,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         // "02341650 Artikelbeschreibung" oder eine SKU ohne Präfix.
         let matches = byCode.get(code) || [];
         if (!matches.length) {
-          const numericSuffix = code.match(/(\\d+)$/)?.[1];
+          const numericSuffix = code.match(/(\d+)$/)?.[1];
           if (numericSuffix) matches = byCode.get(numericSuffix) || [];
         }
         const uniqueMatches = [...new Map(matches.map(item => [String(item.id), item])).values()];
