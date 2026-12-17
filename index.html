@@ -850,6 +850,12 @@ body > main ~ * .brand-logo {
   display:none !important;
 }
 
+
+/* Lager-Tabs: Preis-EK-Button in der Handyansicht unter den beiden Haupttabs */
+@media (max-width:700px){
+  #inventoryView > .actions{grid-template-columns:repeat(2,minmax(0,1fr));}
+  #inventoryView > .actions #inventoryPricesTab{grid-column:1 / -1;width:100%;}
+}
 </style>
 
 <style id="geba-apple-visual-refresh">
@@ -1474,7 +1480,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Artikel</th><th>Bestand</th><th>Einheit</th><th>Preis</th><th>Lagerort</th><th>Status</th><th>Aktionen</th></tr></thead>
+          <thead><tr><th>Artikel</th><th>Bestand</th><th>Einheit</th><th>Preis EK</th><th>Lagerort</th><th>Status</th><th>Aktionen</th></tr></thead>
           <tbody id="productsBody"></tbody>
         </table>
       </div>
@@ -1493,16 +1499,16 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       </section>
       <section class="panel hidden" id="inventoryPricesPanel">
         <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
-          <h2 style="margin:0">Artikelpreise pflegen</h2>
+          <h2 style="margin:0">Artikelpreise EK pflegen</h2>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <button type="button" id="priceCsvImportBtn" class="secondary">⇧ CSV-Preise importieren</button>
+            <button type="button" id="priceCsvImportBtn" class="secondary">⇧ CSV-Preise EK importieren</button>
             <input id="priceCsvFile" type="file" accept=".csv,text/csv" class="hidden">
           </div>
         </div>
-        <p class="muted">Hier kannst du für alle Lagerartikel Preise hinterlegen. Ein CSV-Import ordnet Preise über die Artikelnummer (SKU) oder den Barcode zu.</p>
+        <p class="muted">Hier kannst du für alle Lagerartikel Einkaufspreise (Preis EK) hinterlegen. Ein CSV-Import ordnet die EK-Preise über die Artikelnummer (SKU) oder den Barcode zu.</p>
         <div class="panel" style="box-shadow:none;margin:12px 0;padding:12px">
           <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-            <strong id="priceProgressText">0/0 Artikel Preis hinzugefügt</strong>
+            <strong id="priceProgressText">0/0 Artikel mit Preis EK</strong>
             <span class="muted" id="priceProgressPercent">0 %</span>
           </div>
           <div style="height:12px;background:var(--border,#e5e7eb);border-radius:999px;overflow:hidden;margin-top:8px">
@@ -1511,15 +1517,15 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin:12px 0">
           <input id="priceSearch" type="search" placeholder="Artikelname oder Artikelnummer suchen …" style="flex:1;min-width:220px">
-          <select id="priceFilter" aria-label="Preisstatus filtern" style="min-width:190px">
+          <select id="priceFilter" aria-label="Preis-EK-Status filtern" style="min-width:190px">
             <option value="all">Alle Artikel</option>
-            <option value="missing">Preis noch offen</option>
-            <option value="set">Preis eingetragen</option>
+            <option value="missing">Preis EK noch offen</option>
+            <option value="set">Preis EK eingetragen</option>
           </select>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Artikel</th><th>Artikelnummer</th><th>Preis (€)</th><th>Aktion</th></tr></thead>
+            <thead><tr><th>Artikel</th><th>Artikelnummer</th><th>Preis EK (€)</th><th>Aktion</th></tr></thead>
             <tbody id="pricesBody"></tbody>
           </table>
         </div>
@@ -2952,7 +2958,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         </td>
         <td data-label="Bestand"><b>${Number(p.quantity).toLocaleString('de-DE')}</b></td>
         <td data-label="Einheit">${escapeHtml(p.unit || 'Stück')}</td>
-        <td data-label="Preis">${p.price !== null && p.price !== undefined && p.price !== '' ? Number(p.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}) : '–'}</td>
+        <td data-label="Preis EK">${p.price !== null && p.price !== undefined && p.price !== '' ? Number(p.price).toLocaleString('de-DE',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}) : '–'}</td>
         <td data-label="Lagerort">${escapeHtml(p.location || '–')}</td>
         <td data-label="Status">
           ${Number(p.quantity) <= Number(p.min_quantity || 0)
@@ -2977,7 +2983,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const total = products.length;
     const withPrice = products.filter(productHasPrice).length;
     const percent = total ? Math.round(withPrice / total * 100) : 0;
-    $('priceProgressText').textContent = `${withPrice}/${total} Artikel Preis hinzugefügt`;
+    $('priceProgressText').textContent = `${withPrice}/${total} Artikel mit Preis EK`;
     $('priceProgressPercent').textContent = `${percent} %`;
     $('priceProgressBar').style.width = `${percent}%`;
 
@@ -2994,7 +3000,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       <tr>
         <td data-label="Artikel"><strong>${escapeHtml(product.name)}</strong></td>
         <td data-label="Artikelnummer">${escapeHtml(product.sku || product.barcode || '–')}</td>
-        <td data-label="Preis (€)"><input type="number" min="0" step="0.01" inputmode="decimal" aria-label="Preis für ${escapeHtml(product.name)}" data-price-value="${product.id}" value="${productHasPrice(product) ? escapeHtml(String(product.price)) : ''}" placeholder="Preis eingeben" style="max-width:150px"></td>
+        <td data-label="Preis EK (€)"><input type="number" min="0" step="0.01" inputmode="decimal" aria-label="Preis EK für ${escapeHtml(product.name)}" data-price-value="${product.id}" value="${productHasPrice(product) ? Number(product.price).toFixed(2) : ''}" placeholder="Preis EK eingeben" style="max-width:150px"></td>
         <td data-label="Aktion"><button type="button" class="secondary smallbtn" data-save-price="${product.id}">Speichern</button></td>
       </tr>
     `).join('') || '<tr><td colspan="4" class="muted">Keine passenden Artikel gefunden.</td></tr>';
