@@ -3024,13 +3024,24 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   async function deletePriceImportBatch(batchId) {
-    if (currentRole !== 'office' || !editorMode) return notify('Preislisten können nur im Büro-Editor-Modus gelöscht werden.', true);
+    if (currentRole !== 'office' || !editorMode) {
+      return notify('Preislisten können nur im Büro-Editor-Modus gelöscht werden.', true);
+    }
     const batch = priceImportBatches.find(item => String(item.id) === String(batchId));
-    if (!batch) return;
+    if (!batch) return notify('Die Preisliste wurde in der aktuellen Ansicht nicht gefunden. Bitte die Liste neu laden.', true);
     const items = Array.isArray(batch.items) ? batch.items : [];
     if (!confirm(`Die Preisliste „${batch.file_name}“ mit ${items.length} Preiszuordnungen wirklich löschen? Die betroffenen Artikelpreise werden auf die zuletzt importierte verbleibende Liste oder – falls keine mehr vorhanden ist – auf den vorherigen Preis zurückgesetzt.`)) return;
+
     const remaining = priceImportBatches.filter(item => String(item.id) !== String(batchId));
-    const affectedIds = [...new Set(items.map(item => String(item.product_id)))];
+    const affectedIds = [...new Set(items.map(item => String(item.product_id)).filter(Boolean))];
+    const originalPrices = new Map();
+    for (const productId of affectedIds) {
+      const product = products.find(item => String(item.id) === productId);
+      if (product) originalPrices.set(productId, product.price ?? null);
+    }
+
+    // Preise zunächst wie bisher zurücksetzen; bei einem fehlgeschlagenen
+    // DELETE werden die ursprünglichen Werte wiederhergestellt.
     for (const productId of affectedIds) {
       const remainingEntries = remaining
         .filter(list => Array.isArray(list.items))
@@ -3039,14 +3050,40 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       const removedEntry = items.find(item => String(item.product_id) === productId);
       const nextPrice = remainingEntries.length ? remainingEntries[0].price : (removedEntry?.base_price ?? null);
       const { error } = await client.from('products').update({price:nextPrice}).eq('id', productId);
-      if (error) return notify(`Preis konnte für Artikel ${productId} nicht zurückgesetzt werden: ${error.message}. Die Liste wurde noch nicht gelöscht.`, true);
+      if (error) return notify(`Preis konnte für Artikel ${productId} nicht zurückgesetzt werden: ${error.message}. Die Preisliste wurde nicht gelöscht.`, true);
+    }
+
+    // select() ist wichtig: Bei einer RLS-Sperre kann Supabase sonst 0 gelöschte
+    // Zeilen ohne klassischen Fehler zurückgeben.
+    const { data: deletedRows, error: deleteError } = await client
+      .from('price_import_batches')
+      .delete()
+      .eq('id', batchId)
+      .select('id');
+
+    if (deleteError || !deletedRows || deletedRows.length === 0) {
+      const rollbackErrors = [];
+      for (const [productId, oldPrice] of originalPrices.entries()) {
+        const { error } = await client.from('products').update({price:oldPrice}).eq('id', productId);
+        if (error) rollbackErrors.push(`${productId}: ${error.message}`);
+      }
+      const reason = deleteError?.message || 'Die Datenbank hat keine gelöschte Zeile bestätigt (möglicherweise fehlen DELETE-Berechtigungen oder eine passende RLS-Policy).';
+      return notify(`Preisliste wurde nicht gelöscht: ${reason}${rollbackErrors.length ? ' Fehler beim Wiederherstellen der Artikelpreise: ' + rollbackErrors.join('; ') : ' Die vorherigen Artikelpreise wurden wiederhergestellt.'}`, true);
+    }
+
+    priceImportBatches = remaining;
+    for (const productId of affectedIds) {
+      const remainingEntries = remaining
+        .filter(list => Array.isArray(list.items))
+        .flatMap(list => list.items.filter(item => String(item.product_id) === productId).map(item => ({...item, imported_at:list.imported_at})))
+        .sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
+      const removedEntry = items.find(item => String(item.product_id) === productId);
+      const nextPrice = remainingEntries.length ? remainingEntries[0].price : (removedEntry?.base_price ?? null);
       const product = products.find(item => String(item.id) === productId);
       if (product) product.price = nextPrice;
     }
-    const { error: deleteError } = await client.from('price_import_batches').delete().eq('id', batchId);
-    if (deleteError) return notify('Preise wurden zurückgesetzt, aber die Preisliste konnte nicht gelöscht werden: ' + deleteError.message, true);
-    priceImportBatches = remaining;
-    renderPrices(); renderProducts();
+    renderPrices();
+    renderProducts();
     notify(`Preisliste „${batch.file_name}“ und ihre ${items.length} Preiszuordnungen wurden entfernt.`);
   }
 
