@@ -1420,6 +1420,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
                 <div class="field"><label for="fleetManualName">Artikelname</label><input id="fleetManualName" placeholder="Name vom Blatt" autocomplete="off"></div>
                 <div class="field"><label for="fleetManualSku">Artikelnummer</label><input id="fleetManualSku" placeholder="Artikelnummer (falls vorhanden)" autocomplete="off"></div>
                 <div class="field"><label for="fleetManualQuantity">Menge</label><input id="fleetManualQuantity" type="number" min="0" step="0.01" value="1"></div>
+                <div class="field"><label for="fleetManualPrice">Preis EK (€)</label><input id="fleetManualPrice" type="number" min="0" step="0.01" placeholder="Wird bei passender Artikelnummer automatisch übernommen"></div>
                 <div class="field"><label for="fleetManualNotes">Notiz (optional)</label><input id="fleetManualNotes" placeholder="Weitere Angaben vom Blatt"></div>
                 <div class="wide"><button type="button" id="saveFleetManualBtn">＋ Manuellen Artikel speichern</button></div>
               </div>
@@ -4816,6 +4817,19 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   function getFleetItemName(item) { const manual=getFleetManualData(item); return manual?.name || item.products?.name || 'Artikel'; }
   function getFleetItemSku(item) { const manual=getFleetManualData(item); return manual?.sku || item.products?.sku || ''; }
   function getFleetItemNote(item) { const manual=getFleetManualData(item); return manual ? (manual.note || '') : (item.notes || ''); }
+  function getFleetItemPrice(item) {
+    const manual = getFleetManualData(item);
+    const manualPrice = manual?.price;
+    if (manualPrice !== null && manualPrice !== undefined && manualPrice !== '' && Number.isFinite(Number(manualPrice))) return Number(manualPrice);
+    const linkedPrice = item.products?.price;
+    if (linkedPrice !== null && linkedPrice !== undefined && linkedPrice !== '' && Number.isFinite(Number(linkedPrice))) return Number(linkedPrice);
+    // Ältere manuelle Nachträge nachträglich über Artikelnummer/Barcode oder Namen zuordnen.
+    const sku = String(getFleetItemSku(item) || '').trim().toLowerCase();
+    const name = String(getFleetItemName(item) || '').trim().toLowerCase();
+    const match = products.find(p => (sku && [p.sku, p.barcode].some(v => String(v || '').trim().toLowerCase() === sku)) || (name && String(p.name || '').trim().toLowerCase() === name));
+    const matchedPrice = match?.price;
+    return matchedPrice !== null && matchedPrice !== undefined && matchedPrice !== '' && Number.isFinite(Number(matchedPrice)) ? Number(matchedPrice) : null;
+  }
   function renderFleetActiveInventory() {
     const target = $('fleetActiveInventoryList');
     if (!target) return;
@@ -4837,7 +4851,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const vehicleId = $('fleetSelectVehicle').value;
     if (!vehicleId) { $('fleetAssignmentsList').innerHTML = '<p class="muted">Bitte zuerst ein Fahrzeug auswählen.</p>'; return; }
     const rows = fleetAssignments.filter(a => a.vehicle_id === vehicleId).sort((x,y) => getFleetItemName(x).localeCompare(getFleetItemName(y), 'de'));
-    $('fleetAssignmentsList').innerHTML = `<h3>Inventur für ${escapeHtml(fleetVehicles.find(v => v.id === vehicleId)?.name || '')}</h3>` + (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Gezählte Menge</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>' + rows.map(a => { const manual=getFleetManualData(a); const name=getFleetItemName(a); const sku=getFleetItemSku(a); return `<tr><td data-label="Artikel"><strong>${escapeHtml(name)}</strong>${sku ? '<br><span class="muted">' + escapeHtml(sku) + '</span>' : ''}${manual ? '<br><small class="muted">Manueller Nachtrag</small>' : ''}</td><td data-label="Gezählte Menge">${Number(a.quantity).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Notiz">${escapeHtml(getFleetItemNote(a) || '–')}</td><td data-label="Aktion"><button type="button" class="secondary smallbtn" data-edit-fleet-count="${a.id}">Ändern</button> ${currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-fleet-count="${a.id}">Löschen</button>` : ''}</td></tr>`; }).join('') + '</tbody></table></div>' : '<p class="muted">Für dieses Fahrzeug wurden noch keine Artikel gezählt.</p>');
+    $('fleetAssignmentsList').innerHTML = `<h3>Inventur für ${escapeHtml(fleetVehicles.find(v => v.id === vehicleId)?.name || '')}</h3>` + (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Gezählte Menge</th><th>Preis EK</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>' + rows.map(a => { const manual=getFleetManualData(a); const name=getFleetItemName(a); const sku=getFleetItemSku(a); const price=getFleetItemPrice(a); return `<tr><td data-label="Artikel"><strong>${escapeHtml(name)}</strong>${sku ? '<br><span class="muted">' + escapeHtml(sku) + '</span>' : ''}${manual ? '<br><small class="muted">Manueller Nachtrag</small>' : ''}</td><td data-label="Gezählte Menge">${Number(a.quantity).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Preis EK">${price===null?'–':price.toLocaleString('de-DE',{style:'currency',currency:'EUR'})}</td><td data-label="Notiz">${escapeHtml(getFleetItemNote(a) || '–')}</td><td data-label="Aktion"><button type="button" class="secondary smallbtn" data-edit-fleet-count="${a.id}">Ändern</button> ${currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-fleet-count="${a.id}">Löschen</button>` : ''}</td></tr>`; }).join('') + '</tbody></table></div>' : '<p class="muted">Für dieses Fahrzeug wurden noch keine Artikel gezählt.</p>');
   }
   async function editFleetVehicle(vehicleId) {
     if (currentRole !== 'office') return notify('Keine Berechtigung.', true);
@@ -4907,12 +4921,22 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     if (!vehicle_id) return notify('Bitte zuerst ein Fahrzeug auswählen.', true);
     if (!name) return notify('Bitte einen Artikelnamen eingeben.', true);
     if (!Number.isFinite(quantity) || quantity < 0) return notify('Bitte eine gültige Menge eingeben.', true);
-    const manual={name,sku,note:$('fleetManualNotes').value.trim()};
+    const rawPrice=$('fleetManualPrice').value.trim();
+    let price=rawPrice===''?null:Number(rawPrice);
+    if(price!==null && (!Number.isFinite(price) || price<0)) return notify('Bitte einen gültigen EK-Preis ab 0,00 € eingeben.',true);
+    // Wenn keine Preisangabe gemacht wurde, anhand der Artikelnummer oder des Namens im Lager suchen.
+    if(price===null){
+      const normalizedSku=sku.toLowerCase();
+      const normalizedName=name.toLowerCase();
+      const match=products.find(p => (normalizedSku && [p.sku,p.barcode].some(v=>String(v||'').trim().toLowerCase()===normalizedSku)) || String(p.name||'').trim().toLowerCase()===normalizedName);
+      if(match?.price!==null && match?.price!==undefined && match?.price!=='' && Number.isFinite(Number(match.price))) price=Number(match.price);
+    }
+    const manual={name,sku,note:$('fleetManualNotes').value.trim(),price};
     const payload={vehicle_id,product_id:null,quantity,notes:FLEET_MANUAL_PREFIX+JSON.stringify(manual),counted_by:getInventoryRecorderName(),updated_by:currentUser.id};
     const {error}=await client.from('vehicle_inventory').insert(payload);
     if(error) return notify('Manueller Artikel konnte nicht gespeichert werden: '+error.message,true);
-    $('fleetManualSearch').value=''; $('fleetManualName').value=''; $('fleetManualSku').value=''; $('fleetManualQuantity').value='1'; $('fleetManualNotes').value=''; $('fleetManualResults').innerHTML='';
-    await loadFleetInventory(); notify('Manueller Artikel wurde gespeichert und erscheint im Inventur-Export.');
+    $('fleetManualSearch').value=''; $('fleetManualName').value=''; $('fleetManualSku').value=''; $('fleetManualQuantity').value='1'; $('fleetManualPrice').value=''; $('fleetManualNotes').value=''; $('fleetManualResults').innerHTML='';
+    await loadFleetInventory(); notify(price===null?'Manueller Artikel gespeichert. Für den Export kann der EK-Preis nachträglich ergänzt werden.':'Manueller Artikel mit EK-Preis gespeichert und im Inventur-Export berücksichtigt.');
   }
 
   async function addScannedFleetArticle(code, quantityToAdd = 1, notes = '') {
@@ -5015,9 +5039,14 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       if (value === null) return;
       const quantity = Number(value);
       if (!Number.isFinite(quantity) || quantity < 0) return notify('Bitte eine gültige Menge eingeben.', true);
+      const priceValue = prompt('Preis EK in Euro (leer lassen, wenn unbekannt):', manual.price === null || manual.price === undefined || manual.price === '' ? '' : String(manual.price).replace('.', ','));
+      if (priceValue === null) return;
+      const priceText = priceValue.trim().replace(',', '.');
+      const price = priceText === '' ? null : Number(priceText);
+      if (price !== null && (!Number.isFinite(price) || price < 0)) return notify('Bitte einen gültigen EK-Preis ab 0,00 € eingeben.', true);
       const note = prompt('Notiz (optional):', manual.note || '');
       if (note === null) return;
-      const updatedManual = {name:name.trim(), sku:sku.trim(), note:note.trim()};
+      const updatedManual = {name:name.trim(), sku:sku.trim(), note:note.trim(), price};
       update = {
         quantity,
         notes:FLEET_MANUAL_PREFIX + JSON.stringify(updatedManual),
@@ -5082,8 +5111,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       }
       assignments.forEach(item => {
         const quantity = Number(item.quantity ?? 0);
-        const rawPrice = item.products?.price;
-        const unitPrice = rawPrice !== null && rawPrice !== undefined && rawPrice !== '' && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
+        const unitPrice = getFleetItemPrice(item);
         const stockValue = unitPrice === null ? '' : unitPrice * quantity;
         if (stockValue !== '') totalFleetStockValue += stockValue;
         rows.push([
@@ -5843,7 +5871,8 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     const button=event.target.closest('[data-fleet-manual-pick]'); if(!button)return;
     const product=products.find(p=>p.id===button.dataset.fleetManualPick); if(!product)return;
     $('fleetManualName').value=product.name||''; $('fleetManualSku').value=product.sku||product.barcode||'';
-    $('fleetManualResults').innerHTML=`<p class="muted">Übernommen: ${escapeHtml(product.name)} – du kannst die Angaben vor dem Speichern anpassen.</p>`;
+    $('fleetManualPrice').value=product.price!==null && product.price!==undefined && product.price!=='' && Number.isFinite(Number(product.price)) ? Number(product.price).toFixed(2) : '';
+    $('fleetManualResults').innerHTML=`<p class="muted">Übernommen: ${escapeHtml(product.name)}${product.price!==null && product.price!==undefined && product.price!=='' ? ' – EK-Preis '+Number(product.price).toLocaleString('de-DE',{style:'currency',currency:'EUR'}) : ''}. Du kannst die Angaben vor dem Speichern anpassen.</p>`;
   });
   $('saveFleetManualBtn').onclick=saveFleetManualItem;
   $('fleetProductResults').addEventListener('click', event => {
