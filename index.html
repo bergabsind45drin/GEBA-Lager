@@ -1178,6 +1178,47 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     .warehouse-inventory-filters{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
     .warehouse-inventory-filters .warehouse-filter-btn{padding:8px 6px;font-size:13px}
   }
+
+
+/* Lagerinventur: alle Spalten auf Desktop innerhalb der verfügbaren Breite halten */
+#warehouseInventoryView{width:100%;max-width:none;min-width:0}
+#warehouseInventoryView>.panel{min-width:0;width:100%}
+#warehouseInventoryList{width:100%;min-width:0}
+#warehouseInventoryList .table-wrap{width:100%;max-width:100%;overflow-x:auto;overflow-y:visible}
+#warehouseInventoryList table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse}
+#warehouseInventoryList th,#warehouseInventoryList td{padding:9px 5px;font-size:clamp(.68rem,.78vw,.82rem);white-space:normal;overflow-wrap:anywhere;word-break:normal;vertical-align:middle}
+#warehouseInventoryList th{font-size:clamp(.62rem,.68vw,.72rem);line-height:1.2;letter-spacing:0}
+#warehouseInventoryList th:nth-child(1){width:17%}
+#warehouseInventoryList th:nth-child(2){width:12%}
+#warehouseInventoryList th:nth-child(3){width:8%}
+#warehouseInventoryList th:nth-child(4){width:11%}
+#warehouseInventoryList th:nth-child(5){width:9%}
+#warehouseInventoryList th:nth-child(6){width:10%}
+#warehouseInventoryList th:nth-child(7){width:11%}
+#warehouseInventoryList th:nth-child(8){width:10%}
+#warehouseInventoryList th:nth-child(9){width:12%}
+#warehouseInventoryList td input{width:100%;min-width:0!important;max-width:100%;padding:8px 6px!important;font-size:.82rem}
+#warehouseInventoryList td .row{gap:4px;flex-wrap:wrap}
+#warehouseInventoryList td button{max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:7px 8px;font-size:.76rem}
+@media(max-width:700px){
+  #warehouseInventoryView{width:100%;max-width:none;left:auto;transform:none}
+  #warehouseInventoryList .table-wrap{overflow:visible}
+  #warehouseInventoryList table{display:block;width:100%;table-layout:auto;border-collapse:separate;border-spacing:0 9px}
+  #warehouseInventoryList thead{display:none}
+  #warehouseInventoryList tbody{display:block;width:100%}
+  #warehouseInventoryList tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;width:100%;min-width:0;padding:12px;background:var(--g-surface,#fff)!important;border:1px solid var(--g-border,#d7e6f5);border-radius:14px;box-shadow:0 2px 8px #0078d408}
+  #warehouseInventoryList tbody td{display:block;grid-column:auto;min-width:0;width:100%;padding:2px 0!important;border:0!important;font-size:.88rem;overflow-wrap:anywhere;word-break:break-word}
+  #warehouseInventoryList tbody td::before{content:attr(data-label);display:block;margin-bottom:4px;color:var(--g-muted,#617068);font-size:.68rem;line-height:1.25;font-weight:800;text-transform:uppercase;letter-spacing:.025em}
+  #warehouseInventoryList tbody td:first-child,#warehouseInventoryList tbody td:last-child{grid-column:1/-1}
+  #warehouseInventoryList tbody td:last-child .row{display:flex;flex-wrap:wrap;gap:7px}
+  #warehouseInventoryList tbody td:last-child button{flex:1 1 115px;min-width:0;font-size:.82rem}
+  #warehouseInventoryList input{width:100%!important;min-width:0!important;max-width:100%;min-height:44px;font-size:16px!important;padding:9px 8px!important}
+}
+@media(max-width:380px){
+  #warehouseInventoryList tbody tr{grid-template-columns:minmax(0,1fr);gap:8px}
+  #warehouseInventoryList tbody td,#warehouseInventoryList tbody td:first-child,#warehouseInventoryList tbody td:last-child{grid-column:1/-1}
+}
+
 </style>
 
 </head>
