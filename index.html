@@ -3299,8 +3299,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     text = String(text || '').replace(/^\uFEFF/, '');
     for (let i = 0; i < text.length; i++) {
       const c = text[i];
+      // Anführungszeichen nur als CSV-Steuerzeichen behandeln, wenn ein Feld
+      // tatsächlich mit einem Quote beginnt. Apostrophe/Quotes mitten in
+      // unquoted TSV-Beschreibungen (z. B. 5/8") dürfen keine Zeilen verschlucken.
       if (c === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (c === '"') quoted = !quoted;
+      else if (c === '"' && quoted) { quoted = false; }
+      else if (c === '"' && !quoted && cell.length === 0) { quoted = true; }
       else if (c === delimiter && !quoted) { row.push(cell.trim()); cell = ''; }
       else if ((c === '\n' || c === '\r') && !quoted) {
         if (c === '\r' && text[i + 1] === '\n') i++;
@@ -3466,6 +3470,8 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         const price = parseImportedPrice(row[header.price]);
         if (!String(rawCode ?? '').trim() && !String(row[header.price] ?? '').trim()) { emptyRows++; continue; }
         if (!code) { missing++; if (missingExamples.length < 5) missingExamples.push('(leere Artikelnummer)'); continue; }
+        // Leere Nettopreisfelder sind keine ungültigen Zahlen und werden separat gezählt.
+        if (!String(row[header.price] ?? '').trim()) { emptyRows++; continue; }
         if (price === null) { invalid++; continue; }
         let matches = byCode.get(code) || [];
         // Führende Nullen aus Lieferantenexporten dürfen nicht zu verlorenen Treffern führen.
