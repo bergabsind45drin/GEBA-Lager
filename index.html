@@ -3133,7 +3133,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         const { error } = await client.from('products').update({price:oldPrice}).eq('id', productId);
         if (error) rollbackErrors.push(`${productId}: ${error.message}`);
       }
-      const reason = deleteError?.message || 'Die Datenbank hat keine gelöschte Zeile bestätigt (möglicherweise fehlen DELETE-Berechtigungen oder eine passende RLS-Policy).';
+      const reason = deleteError?.message || 'Supabase hat keine gelöschte Zeile bestätigt. Prüfe die DELETE-Berechtigung und führe bei Bedarf das mitgelieferte SQL „GEBA-Preisliste_DELETE_RLS_Fix.sql“ im Supabase-SQL-Editor aus.';
       return notify(`Preisliste wurde nicht gelöscht: ${reason}${rollbackErrors.length ? ' Fehler beim Wiederherstellen der Artikelpreise: ' + rollbackErrors.join('; ') : ' Die vorherigen Artikelpreise wurden wiederhergestellt.'}`, true);
     }
 
