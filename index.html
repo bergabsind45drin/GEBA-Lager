@@ -1412,6 +1412,18 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
               <div class="field"><label for="fleetCountNotes">Notiz (optional)</label><input id="fleetCountNotes" placeholder="z. B. Lagerfach / Zustand"></div>
               <div class="wide"><button type="button" id="saveFleetCountBtn">＋ Artikel dem Fahrzeug zuordnen</button></div>
             </div>
+            <section class="panel" id="fleetManualEntryPanel" style="margin-top:18px;border:1px dashed #9bbbd3">
+              <h3>📝 Nachträge von handschriftlichen Listen</h3>
+              <p class="muted">Hier kannst du Artikel erfassen, die nicht im Warenwirtschaftssystem gefunden wurden. Sie werden trotzdem dem ausgewählten Fahrzeug zugeordnet und im Export aufgeführt.</p>
+              <div class="tool-form">
+                <div class="field wide"><label for="fleetManualSearch">Artikel im System suchen (optional)</label><input id="fleetManualSearch" type="search" placeholder="Name oder Artikelnummer eintippen …" autocomplete="off"><div id="fleetManualResults" class="search-results" style="margin-top:8px;max-height:200px;overflow-y:auto"></div></div>
+                <div class="field"><label for="fleetManualName">Artikelname</label><input id="fleetManualName" placeholder="Name vom Blatt" autocomplete="off"></div>
+                <div class="field"><label for="fleetManualSku">Artikelnummer</label><input id="fleetManualSku" placeholder="Artikelnummer (falls vorhanden)" autocomplete="off"></div>
+                <div class="field"><label for="fleetManualQuantity">Menge</label><input id="fleetManualQuantity" type="number" min="0" step="0.01" value="1"></div>
+                <div class="field"><label for="fleetManualNotes">Notiz (optional)</label><input id="fleetManualNotes" placeholder="Weitere Angaben vom Blatt"></div>
+                <div class="wide"><button type="button" id="saveFleetManualBtn">＋ Manuellen Artikel speichern</button></div>
+              </div>
+            </section>
             <div id="fleetAssignmentsList" style="margin-top:16px"><p class="muted">Bitte zuerst ein Fahrzeug auswählen.</p></div>
           </div>
           <div id="fleetActiveInventoryPanel" class="hidden">
@@ -2897,10 +2909,10 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       return fields.some(field => rangePattern.test(String(product?.[field] || '')));
     }
 
-    // Vollständige Lagerplatz-Codes (z. B. 3-H-3) ausschließlich
-    // mit dem gesamten Lagerort vergleichen. So erscheinen keine Artikel
-    // aus anderen Fächern und keine zufälligen Nummern-/Texttreffer.
+    // Lagerort-Codes weiterhin segmentweise und gezielt als Präfix erkennen.
+    // Diese Sonderregel darf die normale Artikelsuche aber nicht blockieren.
     const isStructuredCode = /\d/.test(rawQuery) && /[-_\s]/.test(rawQuery) && !rawQuery.includes('/');
+    let locationPrefixMatch = false;
     if (isStructuredCode && fields.includes('location')) {
       const codeParts = value => String(value || '')
         .toLocaleLowerCase('de-DE')
@@ -2910,13 +2922,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         .filter(Boolean);
       const queryParts = codeParts(rawQuery);
       const valueParts = codeParts(product?.location);
-      return queryParts.length > 0 &&
-        valueParts.length === queryParts.length &&
+      locationPrefixMatch = queryParts.length > 0 &&
+        valueParts.length >= queryParts.length &&
         queryParts.every((part, index) => valueParts[index] === part);
     }
 
     const searchable = fields.map(field => product?.[field] || '').join(' ');
-    if (searchTextMatches(searchable, rawQuery)) return true;
+    if (searchTextMatches(searchable, rawQuery) || locationPrefixMatch) return true;
 
     // Artikelnummern als Text behandeln: Leerzeichen/Bindestriche dürfen
     // beim Vergleich keine Rolle spielen. Nur längere Nummern kompakt prüfen,
@@ -4576,13 +4588,22 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const selected = products.find(p => p.id === ps.value);
     if ($('fleetSelectedProduct')) $('fleetSelectedProduct').innerHTML = selected ? `<strong>Ausgewählt:</strong> ${escapeHtml(selected.name)}` : 'Noch kein Artikel ausgewählt.';
   }
+  const FLEET_MANUAL_PREFIX = '[[GEBA_MANUAL_ITEM]]';
+  function getFleetManualData(item) {
+    const raw = String(item?.notes || '');
+    if (!raw.startsWith(FLEET_MANUAL_PREFIX)) return null;
+    try { return JSON.parse(raw.slice(FLEET_MANUAL_PREFIX.length)); } catch (e) { return null; }
+  }
+  function getFleetItemName(item) { const manual=getFleetManualData(item); return manual?.name || item.products?.name || 'Artikel'; }
+  function getFleetItemSku(item) { const manual=getFleetManualData(item); return manual?.sku || item.products?.sku || ''; }
+  function getFleetItemNote(item) { const manual=getFleetManualData(item); return manual ? (manual.note || '') : (item.notes || ''); }
   function renderFleetActiveInventory() {
     const target = $('fleetActiveInventoryList');
     if (!target) return;
     const rows = [...fleetAssignments].sort((a,b) => {
       const av = fleetVehicles.find(v => v.id === a.vehicle_id)?.name || '';
       const bv = fleetVehicles.find(v => v.id === b.vehicle_id)?.name || '';
-      return av.localeCompare(bv, 'de') || String(a.products?.name || '').localeCompare(String(b.products?.name || ''), 'de');
+      return av.localeCompare(bv, 'de') || getFleetItemName(a).localeCompare(getFleetItemName(b), 'de');
     });
     if (!rows.length) {
       target.innerHTML = '<p class="muted">Aktuell wurden noch keine Artikel auf Fahrzeuge gebucht.</p>';
@@ -4590,14 +4611,14 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     }
     target.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Fahrzeug</th><th>Kennzeichen</th><th>Artikel</th><th>Artikelnummer</th><th>Gebuchte Menge</th><th>Notiz</th></tr></thead><tbody>' + rows.map(a => {
       const vehicle = fleetVehicles.find(v => v.id === a.vehicle_id);
-      return `<tr><td data-label="Fahrzeug"><strong>${escapeHtml(vehicle?.name || 'Unbekanntes Fahrzeug')}</strong></td><td data-label="Kennzeichen">${escapeHtml(vehicle?.license_plate || '–')}</td><td data-label="Artikel">${escapeHtml(a.products?.name || 'Artikel')}</td><td data-label="Artikelnummer">${escapeHtml(a.products?.sku || '–')}</td><td data-label="Gebuchte Menge">${Number(a.quantity || 0).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Notiz">${escapeHtml(a.notes || '–')}</td></tr>`;
+      return `<tr><td data-label="Fahrzeug"><strong>${escapeHtml(vehicle?.name || 'Unbekanntes Fahrzeug')}</strong></td><td data-label="Kennzeichen">${escapeHtml(vehicle?.license_plate || '–')}</td><td data-label="Artikel">${escapeHtml(getFleetItemName(a))}</td><td data-label="Artikelnummer">${escapeHtml(getFleetItemSku(a) || '–')}</td><td data-label="Gebuchte Menge">${Number(a.quantity || 0).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Notiz">${escapeHtml(getFleetItemNote(a) || '–')}</td></tr>`;
     }).join('') + '</tbody></table></div>';
   }
   function renderFleetAssignments() {
     const vehicleId = $('fleetSelectVehicle').value;
     if (!vehicleId) { $('fleetAssignmentsList').innerHTML = '<p class="muted">Bitte zuerst ein Fahrzeug auswählen.</p>'; return; }
-    const rows = fleetAssignments.filter(a => a.vehicle_id === vehicleId).sort((x,y) => String(x.products?.name || '').localeCompare(String(y.products?.name || ''), 'de'));
-    $('fleetAssignmentsList').innerHTML = `<h3>Inventur für ${escapeHtml(fleetVehicles.find(v => v.id === vehicleId)?.name || '')}</h3>` + (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Gezählte Menge</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>' + rows.map(a => `<tr><td data-label="Artikel"><strong>${escapeHtml(a.products?.name || 'Artikel')}</strong>${a.products?.sku ? '<br><span class="muted">' + escapeHtml(a.products.sku) + '</span>' : ''}</td><td data-label="Gezählte Menge">${Number(a.quantity).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Notiz">${escapeHtml(a.notes || '–')}</td><td data-label="Aktion"><button type="button" class="secondary smallbtn" data-edit-fleet-count="${a.id}">Ändern</button> ${currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-fleet-count="${a.id}">Löschen</button>` : ''}</td></tr>`).join('') + '</tbody></table></div>' : '<p class="muted">Für dieses Fahrzeug wurden noch keine Artikel gezählt.</p>');
+    const rows = fleetAssignments.filter(a => a.vehicle_id === vehicleId).sort((x,y) => getFleetItemName(x).localeCompare(getFleetItemName(y), 'de'));
+    $('fleetAssignmentsList').innerHTML = `<h3>Inventur für ${escapeHtml(fleetVehicles.find(v => v.id === vehicleId)?.name || '')}</h3>` + (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Gezählte Menge</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>' + rows.map(a => { const manual=getFleetManualData(a); const name=getFleetItemName(a); const sku=getFleetItemSku(a); return `<tr><td data-label="Artikel"><strong>${escapeHtml(name)}</strong>${sku ? '<br><span class="muted">' + escapeHtml(sku) + '</span>' : ''}${manual ? '<br><small class="muted">Manueller Nachtrag</small>' : ''}</td><td data-label="Gezählte Menge">${Number(a.quantity).toLocaleString('de-DE')} ${escapeHtml(a.products?.unit || 'Stück')}</td><td data-label="Notiz">${escapeHtml(getFleetItemNote(a) || '–')}</td><td data-label="Aktion"><button type="button" class="secondary smallbtn" data-edit-fleet-count="${a.id}">Ändern</button> ${currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-fleet-count="${a.id}">Löschen</button>` : ''}</td></tr>`; }).join('') + '</tbody></table></div>' : '<p class="muted">Für dieses Fahrzeug wurden noch keine Artikel gezählt.</p>');
   }
   async function editFleetVehicle(vehicleId) {
     if (currentRole !== 'office') return notify('Keine Berechtigung.', true);
@@ -4657,6 +4678,22 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const { error } = await client.from('vehicle_inventory').upsert(payload, {onConflict:'vehicle_id,product_id'});
     if (error) { notify('Inventur konnte nicht gespeichert werden: ' + error.message, true); return; }
     $('fleetCountNotes').value=''; await loadFleetInventory(); notify('Artikel und gezählte Menge wurden gespeichert.');
+  }
+
+  async function saveFleetManualItem() {
+    const vehicle_id=$('fleetSelectVehicle').value;
+    const name=$('fleetManualName').value.trim();
+    const sku=$('fleetManualSku').value.trim();
+    const quantity=Number($('fleetManualQuantity').value);
+    if (!vehicle_id) return notify('Bitte zuerst ein Fahrzeug auswählen.', true);
+    if (!name) return notify('Bitte einen Artikelnamen eingeben.', true);
+    if (!Number.isFinite(quantity) || quantity < 0) return notify('Bitte eine gültige Menge eingeben.', true);
+    const manual={name,sku,note:$('fleetManualNotes').value.trim()};
+    const payload={vehicle_id,product_id:null,quantity,notes:FLEET_MANUAL_PREFIX+JSON.stringify(manual),counted_by:getInventoryRecorderName(),updated_by:currentUser.id};
+    const {error}=await client.from('vehicle_inventory').insert(payload);
+    if(error) return notify('Manueller Artikel konnte nicht gespeichert werden: '+error.message,true);
+    $('fleetManualSearch').value=''; $('fleetManualName').value=''; $('fleetManualSku').value=''; $('fleetManualQuantity').value='1'; $('fleetManualNotes').value=''; $('fleetManualResults').innerHTML='';
+    await loadFleetInventory(); notify('Manueller Artikel wurde gespeichert und erscheint im Inventur-Export.');
   }
 
   async function addScannedFleetArticle(code, quantityToAdd = 1, notes = '') {
@@ -4792,7 +4829,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     sortedVehicles.forEach(vehicle => {
       const assignments = fleetAssignments
         .filter(item => item.vehicle_id === vehicle.id)
-        .sort((a,b)=>String(a.products?.name||'').localeCompare(String(b.products?.name||''),'de'));
+        .sort((a,b)=>getFleetItemName(a).localeCompare(getFleetItemName(b),'de'));
       if (!assignments.length) {
         rows.push([vehicle.name, vehicle.license_plate || '', vehicle.notes || '', '', '', '', '', '', '', '', '']);
         return;
@@ -4807,13 +4844,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
           vehicle.name,
           vehicle.license_plate || '',
           vehicle.notes || '',
-          item.products?.name || 'Artikel',
-          item.products?.sku || '',
+          getFleetItemName(item),
+          getFleetItemSku(item),
           unitPrice === null ? '' : money(unitPrice),
           stockValue === '' ? '' : money(stockValue),
           quantity.toLocaleString('de-DE'),
           item.products?.unit || 'Stück',
-          item.notes || '',
+          getFleetItemNote(item),
           item.counted_by || ''
         ]);
       });
@@ -5551,6 +5588,18 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     if (deleteButton) return deleteFleetVehicle(deleteButton.dataset.deleteFleetVehicle);
   });
   $('fleetProductSearch').addEventListener('input', renderFleetSelects);
+  $('fleetManualSearch').addEventListener('input', () => {
+    const query=$('fleetManualSearch').value.trim();
+    const matches=query ? products.filter(p=>productMatchesSearch(p,query,['name','sku','barcode'])).slice(0,40) : [];
+    $('fleetManualResults').innerHTML=!query ? '<p class="muted">Tippe einen Namen oder eine Artikelnummer ein. Du kannst auch einen Artikel übernehmen oder ihn frei eintragen.</p>' : matches.length ? matches.map(p=>`<button type="button" class="secondary" data-fleet-manual-pick="${p.id}" style="display:flex;width:100%;justify-content:space-between;text-align:left;margin:4px 0;gap:12px"><span><strong>${escapeHtml(p.name)}</strong><br><small>${escapeHtml(p.sku || p.barcode || 'Keine Artikelnummer')}</small></span><span class="muted">Übernehmen</span></button>`).join('') : '<p class="muted">Kein Treffer im System. Name, Artikelnummer und Menge kannst du unten trotzdem manuell eintragen.</p>';
+  });
+  $('fleetManualResults').addEventListener('click', event=>{
+    const button=event.target.closest('[data-fleet-manual-pick]'); if(!button)return;
+    const product=products.find(p=>p.id===button.dataset.fleetManualPick); if(!product)return;
+    $('fleetManualName').value=product.name||''; $('fleetManualSku').value=product.sku||product.barcode||'';
+    $('fleetManualResults').innerHTML=`<p class="muted">Übernommen: ${escapeHtml(product.name)} – du kannst die Angaben vor dem Speichern anpassen.</p>`;
+  });
+  $('saveFleetManualBtn').onclick=saveFleetManualItem;
   $('fleetProductResults').addEventListener('click', event => {
     const button = event.target.closest('[data-fleet-pick-product]');
     if (!button) return;
