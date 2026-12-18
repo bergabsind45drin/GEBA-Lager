@@ -3265,6 +3265,14 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       .replace(/[^a-z0-9]/g, '');
   }
 
+  // Rein numerische Artikelnummern zusätzlich ohne führende Nullen abgleichen.
+  // Beispiel: 020011 und 20011 gelten als gleiche Nummer, sofern der Treffer eindeutig ist.
+  function priceArticleNumericKey(value) {
+    const normalized = normalizePriceArticleNumber(value);
+    if (!/^\d+$/.test(normalized)) return '';
+    return normalized.replace(/^0+(?=\d)/, '');
+  }
+
   function normalizePriceHeader(value) {
     return String(value ?? '').trim().toLocaleLowerCase('de-DE').normalize('NFC')
       .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
@@ -3408,18 +3416,34 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       const matchingProducts = await loadAllProductsForPriceImport();
       products = matchingProducts;
       await loadPriceImportBatches();
-      const bufferOrText = /\.xlsx?$/i.test(file.name || '') ? await file.arrayBuffer() : await file.text();
+      let bufferOrText;
+      if (/\.xlsx?$/i.test(file.name || '')) {
+        bufferOrText = await file.arrayBuffer();
+      } else {
+        // Lieferantenexporte wie Reiss liegen häufig als Windows-1252/ANSI vor.
+        // Datei als Bytes lesen und bei ungültiger UTF-8-Kodierung gezielt ANSI dekodieren.
+        const bytes = await file.arrayBuffer();
+        const utf8 = new TextDecoder('utf-8').decode(bytes);
+        bufferOrText = utf8.includes('\uFFFD') ? new TextDecoder('windows-1252').decode(bytes) : utf8;
+      }
       const rows = getPriceFileRows(file, bufferOrText);
       if (rows.length < 2) throw new Error('Die Datei enthält keine Preiszeilen.');
       const header = findPriceHeaderRow(rows);
       if (!header) throw new Error('Artikelnummer- und Preis-Spalte wurden nicht sicher erkannt. Erwartet werden z. B. „Artikelnummer“, „Artikel-Nr.“ oder „Materialnummer“ sowie „Nettopreis aktuell“, „EK-Preis“ oder „Einkaufspreis“.');
       const dataRows = rows.slice(header.row + 1);
       const byCode = new Map();
+      const byNumericCode = new Map();
+      const addToMap = (map, key, product, source) => {
+        if (!key || key.length < 3) return;
+        if (!map.has(key)) map.set(key, []);
+        if (!map.get(key).some(x => String(x.product.id) === String(product.id))) map.get(key).push({product, source});
+      };
       const addCode = (code, product, source) => {
         const normalized = normalizePriceArticleNumber(code);
         if (!normalized || normalized.length < 3) return;
-        if (!byCode.has(normalized)) byCode.set(normalized, []);
-        if (!byCode.get(normalized).some(x => String(x.product.id) === String(product.id))) byCode.get(normalized).push({product, source});
+        addToMap(byCode, normalized, product, source);
+        const numericKey = priceArticleNumericKey(code);
+        if (numericKey) addToMap(byNumericCode, numericKey, product, source);
       };
       for (const product of matchingProducts) {
         // Vollständige Artikelnummern haben Vorrang. Namen werden nur als Zusatzquelle geprüft.
@@ -3444,6 +3468,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         if (!code) { missing++; if (missingExamples.length < 5) missingExamples.push('(leere Artikelnummer)'); continue; }
         if (price === null) { invalid++; continue; }
         let matches = byCode.get(code) || [];
+        // Führende Nullen aus Lieferantenexporten dürfen nicht zu verlorenen Treffern führen.
+        // Der numerische Abgleich wird nur verwendet, wenn die Nummer vollständig numerisch ist.
+        if (!matches.length) {
+          const numericKey = priceArticleNumericKey(code);
+          if (numericKey) matches = byNumericCode.get(numericKey) || [];
+        }
         // Fallback nur bei langen Nummern und ausschließlich eindeutigem Treffer.
         // Keine unsichere Teilstring-Suche, damit ähnlich nummerierte Artikel nicht verwechselt werden.
         if (!matches.length) {
