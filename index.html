@@ -1513,12 +1513,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
           <h2 style="margin:0">Artikelpreise EK pflegen</h2>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <button type="button" id="priceCsvImportBtn" class="secondary">⇧ TXT/CSV-Preise EK importieren</button>
+            <button type="button" id="priceCsvImportBtn" class="secondary">⇧ Preisdatei importieren (Excel/CSV/TXT)</button>
             <button type="button" id="deleteAllPricesBtn" class="danger hidden">Alle EK-Preise löschen</button>
-            <input id="priceCsvFile" type="file" accept=".csv,.txt,.tsv,text/csv,text/plain" class="hidden">
+            <input id="priceCsvFile" type="file" accept=".xlsx,.xls,.csv,.txt,.tsv,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" class="hidden">
           </div>
         </div>
-        <p class="muted">Hier kannst du Einkaufspreise (Preis EK) per CSV oder tabulatorgetrennter TXT-Datei importieren. Bei Lieferanten-Dateien wird „Artikel-Nummer“ dem Artikel und „Nettopreis aktuell“ dem Preis EK zugeordnet.</p>
+        <p class="muted">Hier kannst du Excel-, CSV- und TXT-Preislisten importieren. Die App erkennt die Spalten anhand ihrer Überschriften, auch wenn Lieferanten unterschiedliche Bezeichnungen verwenden. Zuordnungen erfolgen zuerst über die vollständige Artikelnummer; unsichere Mehrfachtreffer werden übersprungen.</p>
         <div class="panel" style="box-shadow:none;margin:12px 0;padding:12px">
           <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
             <strong id="priceProgressText">0/0 Artikel mit Preis EK</strong>
@@ -3224,118 +3224,185 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function normalizePriceArticleNumber(value) {
-    // Erst Unicode vereinheitlichen, damit auch zerlegte Umlaute (U + Trema)
-    // korrekt als UE erkannt werden. Trennzeichen und Leerzeichen ignorieren.
     return String(value ?? '').trim().normalize('NFC').toLocaleLowerCase('de-DE')
       .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]/g, '');
   }
 
-  function parseImportedPrice(value) {
-    let text = String(value ?? '').trim().replace(/\s/g, '').replace(/[€]/g, '');
-    if (!text) return null;
-    if (text.includes(',') && text.includes('.')) text = text.replace(/\./g, '').replace(',', '.');
-    else if (text.includes(',')) text = text.replace(',', '.');
-    const number = Number(text);
-    return Number.isFinite(number) && number >= 0 ? number : null;
+  function normalizePriceHeader(value) {
+    return String(value ?? '').trim().toLocaleLowerCase('de-DE').normalize('NFC')
+      .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
   }
 
-  function parseTsv(text) {
-    const rows = [];
-    for (const line of String(text || '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)) {
-      if (!line.trim()) continue;
-      // Die Lieferanten-Datei ist tabulatorgetrennt; leere Spalten am Zeilenende
-      // dürfen nicht entfernt werden, damit die Spaltenpositionen stabil bleiben.
-      rows.push(line.split('\t').map(value => value.trim()));
+  function parseImportedPrice(value) {
+    let text = String(value ?? '').trim().replace(/[\s€]/g, '').replace(/^(EUR|€)/i, '').replace(/(EUR|€)$/i, '');
+    if (!text) return null;
+    // Deutsche und internationale Schreibweisen: 1.234,56 / 1,234.56 / 1234,56.
+    if (text.includes(',') && text.includes('.')) {
+      if (text.lastIndexOf(',') > text.lastIndexOf('.')) text = text.replace(/\./g, '').replace(',', '.');
+      else text = text.replace(/,/g, '');
+    } else if (text.includes(',')) {
+      text = text.replace(',', '.');
     }
+    const number = Number(text);
+    return Number.isFinite(number) && number >= 0 ? Math.round(number * 10000) / 10000 : null;
+  }
+
+  function parseDelimitedPriceFile(text, delimiter) {
+    const rows = [];
+    let row = [], cell = '', quoted = false;
+    text = String(text || '').replace(/^\uFEFF/, '');
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = !quoted;
+      else if (c === delimiter && !quoted) { row.push(cell.trim()); cell = ''; }
+      else if ((c === '\n' || c === '\r') && !quoted) {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell.trim());
+        if (row.some(v => String(v).trim())) rows.push(row);
+        row = []; cell = '';
+      } else cell += c;
+    }
+    row.push(cell.trim());
+    if (row.some(v => String(v).trim())) rows.push(row);
     return rows;
+  }
+
+  function detectPriceDelimiter(text) {
+    const line = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).find(v => v.trim()) || '';
+    const candidates = ['\t', ';', ','];
+    return candidates.map(delimiter => ({delimiter, count: line.split(delimiter).length - 1}))
+      .sort((a,b) => b.count-a.count)[0].delimiter;
+  }
+
+  function priceHeaderScore(header, type) {
+    const h = normalizePriceHeader(header);
+    if (!h) return 0;
+    const articleExact = ['artikelnummer','artikelnr','artikelnr','artnr','materialnummer','herstellernummer','lieferantenartikelnummer','itemnumber','itemno','sku','ean','barcode','artikelcode','productcode'];
+    const priceExact = ['nettopreisaktuell','nettopreis','preisnetto','ekpreis','einkaufspreis','netprice','purchaseprice','price','preis','einzelpreis','listenpreis'];
+    const exact = type === 'article' ? articleExact : priceExact;
+    if (exact.includes(h)) return 100 + (h === 'artikelnummer' || h === 'nettopreisaktuell' ? 20 : 0);
+    if (type === 'article') {
+      if (h.includes('artikel') && (h.includes('nummer') || h.includes('nr'))) return 90;
+      if (h.includes('material') && (h.includes('nummer') || h.includes('nr'))) return 85;
+      if (h.includes('item') && (h.includes('number') || h.includes('no'))) return 80;
+      if (h.includes('artikel') && h.includes('code')) return 80;
+    } else {
+      if (h.includes('netto') && (h.includes('preis') || h.includes('price'))) return 95;
+      if (h.includes('ek') && (h.includes('preis') || h.includes('price'))) return 92;
+      if (h.includes('einkauf') && (h.includes('preis') || h.includes('price'))) return 92;
+      if (h.includes('preis') && (h.includes('aktuell') || h.includes('einzel'))) return 85;
+      if (h.includes('price') && (h.includes('net') || h.includes('purchase'))) return 85;
+    }
+    return 0;
+  }
+
+  function findPriceHeaderRow(rows) {
+    let best = null;
+    for (let r = 0; r < Math.min(rows.length, 20); r++) {
+      const cells = rows[r] || [];
+      let article = -1, price = -1, articleScore = 0, priceScore = 0;
+      cells.forEach((cell, i) => {
+        const a = priceHeaderScore(cell, 'article');
+        const p = priceHeaderScore(cell, 'price');
+        if (a > articleScore) { articleScore = a; article = i; }
+        if (p > priceScore) { priceScore = p; price = i; }
+      });
+      const score = articleScore + priceScore;
+      if (article >= 0 && price >= 0 && article !== price && (!best || score > best.score)) best = {row:r, article, price, score};
+    }
+    return best;
+  }
+
+  function getPriceFileRows(file, bufferOrText) {
+    const name = String(file?.name || '').toLowerCase();
+    if (/\.xlsx?$/.test(name)) {
+      if (!window.XLSX) throw new Error('Excel-Auswertung ist nicht verfügbar. Bitte Seite neu laden.');
+      const workbook = XLSX.read(bufferOrText, {type:'array', cellDates:false, raw:true});
+      const sheetName = workbook.SheetNames.find(n => workbook.Sheets[n] && XLSX.utils.decode_range(workbook.Sheets[n]['!ref'] || 'A1').e.r >= 0);
+      if (!sheetName) throw new Error('Die Excel-Datei enthält kein lesbares Tabellenblatt.');
+      const sheet = workbook.Sheets[sheetName];
+      const range = XLSX.utils.decode_range(sheet['!ref'] || 'A1');
+      const rows = [];
+      for (let r = range.s.r; r <= range.e.r; r++) {
+        const row = [];
+        for (let c = range.s.c; c <= range.e.c; c++) {
+          const cell = sheet[XLSX.utils.encode_cell({r,c})];
+          // Zellformatierung erhalten: wichtig für Artikelnummern mit führenden Nullen.
+          row.push(cell ? (cell.w ?? cell.v ?? '') : '');
+        }
+        rows.push(row);
+      }
+      return rows;
+    }
+    const text = String(bufferOrText || '');
+    return parseDelimitedPriceFile(text, detectPriceDelimiter(text));
   }
 
   async function importProductPricesCsv(file) {
     if (!file) return;
     try {
-      const fileText = await file.text();
-      const isTabSeparated = /\.(txt|tsv)$/i.test(file.name || '') || String(fileText).split(/\r\n|\n|\r/, 1)[0].includes('\t');
-      const rows = isTabSeparated ? parseTsv(fileText) : parseCsv(fileText);
+      const bufferOrText = /\.xlsx?$/i.test(file.name || '') ? await file.arrayBuffer() : await file.text();
+      const rows = getPriceFileRows(file, bufferOrText);
       if (rows.length < 2) throw new Error('Die Datei enthält keine Preiszeilen.');
-      const headers = rows.shift().map(value => String(value || '').trim().toLocaleLowerCase('de-DE').replace(/^\ufeff/, '').replace(/[._-]/g, ' '));
-      const findColumn = aliases => headers.findIndex(header => aliases.includes(header));
-      const articleIndex = findColumn(['artikelnummer','artikel nummer','artikel nr','artikel-nr','artnr','art nr','nummer','sku','ean','barcode','artikelcode','item number']);
-      const priceIndex = findColumn(['preis','price','einzelpreis','verkaufspreis','einkaufspreis','vk preis','ek preis','nettopreis','nettopreis aktuell','bruttopreis']);
-      if (articleIndex < 0 || priceIndex < 0) throw new Error('Bitte Spalten für Artikel-Nummer und Nettopreis bereitstellen.');
-
+      const header = findPriceHeaderRow(rows);
+      if (!header) throw new Error('Artikelnummer- und Preis-Spalte wurden nicht sicher erkannt. Erwartet werden z. B. „Artikelnummer“, „Artikel-Nr.“ oder „Materialnummer“ sowie „Nettopreis aktuell“, „EK-Preis“ oder „Einkaufspreis“.');
+      const dataRows = rows.slice(header.row + 1);
       const byCode = new Map();
+      const addCode = (code, product, source) => {
+        const normalized = normalizePriceArticleNumber(code);
+        if (!normalized || normalized.length < 3) return;
+        if (!byCode.has(normalized)) byCode.set(normalized, []);
+        if (!byCode.get(normalized).some(x => String(x.product.id) === String(product.id))) byCode.get(normalized).push({product, source});
+      };
       for (const product of products) {
-        // Je nach Datenbestand steht die Artikelnummer in SKU/Barcode oder
-        // wurde beim Anlegen in den Artikelnamen übernommen. Alle drei prüfen.
-        for (const code of [product.sku, product.barcode, product.name]) {
-          const normalized = normalizePriceArticleNumber(code);
-          if (!normalized) continue;
-          // Vollständige Nummer UND Ziffern-Endung registrieren. Damit passen
-          // WÜ - 02341650, WUE02341650 und 02341650 auf denselben Datensatz.
-          const keys = new Set([normalized]);
-          const numericSuffix = normalized.match(/(\d+)$/)?.[1];
-          if (numericSuffix) keys.add(numericSuffix);
-          // Zusätzlich Nummernblöcke aus Namen/Bezeichnungen erkennen, falls
-          // hinter der Artikelnummer noch ein beschreibender Text steht.
-          const numericBlocks = normalized.match(/\d+/g) || [];
-          if (numericBlocks.length) keys.add(numericBlocks[numericBlocks.length - 1]);
-          for (const key of keys) {
-            if (!byCode.has(key)) byCode.set(key, []);
-            if (!byCode.get(key).some(item => String(item.id) === String(product.id))) {
-              byCode.get(key).push(product);
-            }
-          }
-        }
+        // Vollständige Artikelnummern haben Vorrang. Namen werden nur als Zusatzquelle geprüft.
+        addCode(product.sku, product, 'Artikelnummer');
+        addCode(product.barcode, product, 'Barcode');
+        const name = String(product.name || '');
+        const nameCodes = name.match(/[A-Za-zÄÖÜäöüß]*\s*[-/]?\s*\d{4,}[A-Za-z0-9-]*/g) || [];
+        nameCodes.forEach(code => addCode(code, product, 'Artikelname'));
       }
-
-      let updated = 0, missing = 0, invalid = 0, ambiguous = 0;
-      const errors = [];
+      let updated = 0, missing = 0, invalid = 0, ambiguous = 0, emptyRows = 0;
+      const errors = [], missingExamples = [], ambiguousExamples = [];
       const importedItems = [];
       const batchBaseByProduct = new Map();
-      for (const list of priceImportBatches) {
-        for (const item of (Array.isArray(list.items) ? list.items : [])) {
-          if (!batchBaseByProduct.has(String(item.product_id))) batchBaseByProduct.set(String(item.product_id), item.base_price ?? null);
-        }
+      for (const list of priceImportBatches) for (const item of (Array.isArray(list.items) ? list.items : [])) {
+        if (!batchBaseByProduct.has(String(item.product_id))) batchBaseByProduct.set(String(item.product_id), item.base_price ?? null);
       }
-      for (let index = 0; index < rows.length; index++) {
-        const row = rows[index];
-        const code = normalizePriceArticleNumber(row[articleIndex]);
-        // Bei komma-getrennten CSV-Dateien kann ein unquotierter Dezimalpreis
-        // wie 3,50 in zwei Felder zerfallen. Überzählige Felder wieder zum Preis verbinden.
-        const rawPrice = row.length > headers.length && priceIndex >= 0
-          ? row.slice(priceIndex).join(',')
-          : row[priceIndex];
-        const price = parseImportedPrice(rawPrice);
-        if (!code) { missing++; continue; }
+      for (const row of dataRows) {
+        const rawCode = row[header.article];
+        const code = normalizePriceArticleNumber(rawCode);
+        const price = parseImportedPrice(row[header.price]);
+        if (!String(rawCode ?? '').trim() && !String(row[header.price] ?? '').trim()) { emptyRows++; continue; }
+        if (!code) { missing++; if (missingExamples.length < 5) missingExamples.push('(leere Artikelnummer)'); continue; }
         if (price === null) { invalid++; continue; }
-        // Zuerst den vollständigen normalisierten Code verwenden.
-        // Falls der Artikelstamm die Nummer z. B. im Namen mit Zusatztext
-        // speichert, zusätzlich die abschließende Ziffernfolge vergleichen.
-        // So findet WÜ - 02341650 auch einen Datensatz wie
-        // "02341650 Artikelbeschreibung" oder eine SKU ohne Präfix.
         let matches = byCode.get(code) || [];
+        // Fallback nur bei langen Nummern und ausschließlich eindeutigem Treffer.
+        // Keine unsichere Teilstring-Suche, damit ähnlich nummerierte Artikel nicht verwechselt werden.
         if (!matches.length) {
-          const numericSuffix = code.match(/(\d+)$/)?.[1];
-          if (numericSuffix) matches = byCode.get(numericSuffix) || [];
+          const digits = code.match(/\d{5,}$/)?.[0];
+          if (digits) {
+            const candidates = [];
+            for (const [key, values] of byCode.entries()) if (key.endsWith(digits)) candidates.push(...values);
+            matches = [...new Map(candidates.map(x => [String(x.product.id), x])).values()];
+          }
         }
-        const uniqueMatches = [...new Map(matches.map(item => [String(item.id), item])).values()];
-        if (!uniqueMatches.length) { missing++; continue; }
-        if (uniqueMatches.length > 1) { ambiguous++; continue; }
-        const product = uniqueMatches[0];
+        const uniqueMatches = [...new Map(matches.map(x => [String(x.product.id), x])).values()];
+        if (!uniqueMatches.length) { missing++; if (missingExamples.length < 5) missingExamples.push(String(rawCode).trim()); continue; }
+        if (uniqueMatches.length > 1) { ambiguous++; if (ambiguousExamples.length < 5) ambiguousExamples.push(String(rawCode).trim()); continue; }
+        const product = uniqueMatches[0].product;
         const basePrice = batchBaseByProduct.has(String(product.id)) ? batchBaseByProduct.get(String(product.id)) : (product.price ?? null);
         const { data, error } = await client.from('products').update({ price }).eq('id', product.id).select('id,price').maybeSingle();
-        if (error || !data) {
-          errors.push(`${code}: ${error?.message || 'keine Schreibberechtigung'}`);
-          continue;
-        }
+        if (error || !data) { errors.push(`${String(rawCode).trim()}: ${error?.message || 'keine Schreibberechtigung'}`); continue; }
         product.price = data.price;
-        importedItems.push({product_id:product.id, article_number:String(row[articleIndex] ?? '').trim(), price:Number(data.price), base_price:basePrice});
+        importedItems.push({product_id:product.id, article_number:String(rawCode ?? '').trim(), price:Number(data.price), base_price:basePrice});
         updated++;
       }
       if (importedItems.length) {
-        // Pro Artikel nur den zuletzt in dieser Datei gelesenen Preis speichern.
         const batchItemsByProduct = new Map();
         importedItems.forEach(item => batchItemsByProduct.set(String(item.product_id), item));
         const batchItems = [...batchItemsByProduct.values()];
@@ -3345,19 +3412,16 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         if (batchError) {
           priceImportBatchesLoadError = 'Die Preise wurden gespeichert, aber die Importliste konnte nicht angelegt werden: ' + batchError.message;
           errors.push(priceImportBatchesLoadError + ' Bitte SQL-Erweiterung in Supabase prüfen.');
-        } else {
-          priceImportBatchesLoadError = '';
-          priceImportBatches.unshift(batchData);
-        }
+        } else { priceImportBatchesLoadError = ''; priceImportBatches.unshift(batchData); }
       }
-      renderPrices();
-      renderProducts();
-      const summary = `${updated} Preise übernommen; ${missing} Artikelnummern nicht gefunden/leer; ${ambiguous} mehrdeutige Zuordnungen; ${invalid} ungültige Preise`;
-      $('priceImportMessage').textContent = errors.length ? `${summary}. ${errors.length} Speicherfehler.` : summary + '.';
-      notify(`${updated} Artikelpreise aus CSV übernommen.` + (errors.length ? ` ${errors.length} Speicherfehler.` : ''));
+      renderPrices(); renderProducts();
+      const summary = `${updated} Preise übernommen; ${missing} Artikelnummern nicht gefunden/leer; ${ambiguous} mehrdeutige Zuordnungen übersprungen; ${invalid} ungültige Preise`;
+      const details = [missingExamples.length ? `Nicht gefunden (Beispiele): ${missingExamples.join(', ')}` : '', ambiguousExamples.length ? `Mehrdeutig (Beispiele): ${ambiguousExamples.join(', ')}` : '', emptyRows ? `${emptyRows} leere Zeilen ignoriert` : ''].filter(Boolean).join('. ');
+      $('priceImportMessage').textContent = `${summary}.${details ? ' ' + details + '.' : ''}${errors.length ? ` ${errors.length} Speicherfehler.` : ''}`;
+      notify(`${updated} Artikelpreise aus „${file.name}“ übernommen.` + (errors.length ? ` ${errors.length} Speicherfehler.` : ''));
     } catch (error) {
-      $('priceImportMessage').textContent = error.message || 'CSV-Import fehlgeschlagen.';
-      notify(error.message || 'CSV-Import fehlgeschlagen.', true);
+      $('priceImportMessage').textContent = error.message || 'Preisimport fehlgeschlagen.';
+      notify(error.message || 'Preisimport fehlgeschlagen.', true);
     }
   }
 
