@@ -4784,11 +4784,38 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
 
   async function editFleetAssignment(id) {
     const a = fleetAssignments.find(x => x.id === id); if (!a) return;
-    const value = prompt('Gezählte Menge:', String(a.quantity)); if (value === null) return;
-    const quantity = Number(value); if (!Number.isFinite(quantity) || quantity < 0) { notify('Bitte eine gültige Menge eingeben.', true); return; }
-    const {error} = await client.from('vehicle_inventory').update({quantity,counted_by:getInventoryRecorderName(),updated_by:currentUser.id}).eq('id',id);
-    if (error) { notify('Menge konnte nicht geändert werden: '+error.message,true); return; }
-    await loadFleetInventory(); notify('Gezählte Menge aktualisiert.');
+    const manual = getFleetManualData(a);
+    let update = {};
+    if (manual) {
+      const name = prompt('Artikelname:', manual.name || '');
+      if (name === null) return;
+      if (!name.trim()) return notify('Der Artikelname darf nicht leer sein.', true);
+      const sku = prompt('Artikelnummer:', manual.sku || '');
+      if (sku === null) return;
+      const value = prompt('Gezählte Menge:', String(a.quantity));
+      if (value === null) return;
+      const quantity = Number(value);
+      if (!Number.isFinite(quantity) || quantity < 0) return notify('Bitte eine gültige Menge eingeben.', true);
+      const note = prompt('Notiz (optional):', manual.note || '');
+      if (note === null) return;
+      const updatedManual = {name:name.trim(), sku:sku.trim(), note:note.trim()};
+      update = {
+        quantity,
+        notes:FLEET_MANUAL_PREFIX + JSON.stringify(updatedManual),
+        counted_by:getInventoryRecorderName(),
+        updated_by:currentUser.id
+      };
+    } else {
+      const value = prompt('Gezählte Menge:', String(a.quantity));
+      if (value === null) return;
+      const quantity = Number(value);
+      if (!Number.isFinite(quantity) || quantity < 0) return notify('Bitte eine gültige Menge eingeben.', true);
+      update = {quantity,counted_by:getInventoryRecorderName(),updated_by:currentUser.id};
+    }
+    const {error} = await client.from('vehicle_inventory').update(update).eq('id',id);
+    if (error) return notify('Eintrag konnte nicht geändert werden: '+error.message,true);
+    await loadFleetInventory();
+    notify(manual ? 'Manueller Nachtrag (Name, Artikelnummer, Menge und Notiz) wurde aktualisiert.' : 'Gezählte Menge aktualisiert.');
   }
   async function deleteFleetAssignment(id) {
     if (currentRole !== 'office') return notify('Keine Berechtigung.', true);
