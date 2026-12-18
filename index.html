@@ -3224,7 +3224,15 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function normalizePriceArticleNumber(value) {
-    return String(value ?? '').trim().normalize('NFC').toLocaleLowerCase('de-DE')
+    let raw = String(value ?? '').trim().normalize('NFC');
+    // Häufige Exportartefakte aus Excel/CSV entfernen (z. B. 123456.0).
+    raw = raw.replace(/^(\d+)\.0+$/, '$1');
+    // Excel kann lange Artikelnummern als wissenschaftliche Schreibweise exportieren.
+    if (/^\d+(?:[.,]\d+)?e\+?\d+$/i.test(raw)) {
+      const n = Number(raw.replace(',', '.'));
+      if (Number.isFinite(n) && n <= Number.MAX_SAFE_INTEGER) raw = String(Math.trunc(n));
+    }
+    return raw.toLocaleLowerCase('de-DE')
       .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]/g, '');
@@ -3272,17 +3280,36 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function detectPriceDelimiter(text) {
-    const line = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).find(v => v.trim()) || '';
+    // Nicht nur die erste Zeile prüfen: Lieferanten setzen oft Titel/Kommentare
+    // vor die eigentliche Tabelle. Bewertet werden die ersten 40 nichtleeren Zeilen.
+    const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(v => v.trim()).slice(0, 40);
     const candidates = ['\t', ';', ','];
-    return candidates.map(delimiter => ({delimiter, count: line.split(delimiter).length - 1}))
-      .sort((a,b) => b.count-a.count)[0].delimiter;
+    const score = delimiter => {
+      const counts = lines.map(line => {
+        let quoted = false, count = 0;
+        for (let i=0; i<line.length; i++) {
+          if (line[i] === '"') {
+            if (quoted && line[i+1] === '"') i++;
+            else quoted = !quoted;
+          } else if (line[i] === delimiter && !quoted) count++;
+        }
+        return count + 1;
+      }).filter(n => n > 1);
+      if (!counts.length) return -1;
+      const frequencies = new Map();
+      counts.forEach(n => frequencies.set(n, (frequencies.get(n)||0)+1));
+      const [columns, frequency] = [...frequencies.entries()].sort((a,b) => b[1]-a[1] || b[0]-a[0])[0];
+      return frequency * 100 + Math.min(columns, 30) - (counts.length-frequency) * 3;
+    };
+    return candidates.map(delimiter => ({delimiter, score:score(delimiter)}))
+      .sort((a,b) => b.score-a.score)[0].delimiter;
   }
 
   function priceHeaderScore(header, type) {
     const h = normalizePriceHeader(header);
     if (!h) return 0;
-    const articleExact = ['artikelnummer','artikelnr','artikelnr','artnr','materialnummer','herstellernummer','lieferantenartikelnummer','itemnumber','itemno','sku','ean','barcode','artikelcode','productcode'];
-    const priceExact = ['nettopreisaktuell','nettopreis','preisnetto','ekpreis','einkaufspreis','netprice','purchaseprice','price','preis','einzelpreis','listenpreis'];
+    const articleExact = ['artikelnummer','artikelnr','artnr','artnr.','materialnummer','herstellernummer','lieferantenartikelnummer','lieferantenartnr','herstellerartikelnr','herstellerartikelnummer','itemnumber','itemno','sku','ean','barcode','artikelcode','productcode','produktnummer','produktnr'];
+    const priceExact = ['nettopreisaktuell','nettopreis','preisnetto','ekpreis','ek','einkaufspreis','netprice','purchaseprice','price','preis','einzelpreis','listenpreis','preis1','preis2','grundpreis'];
     const exact = type === 'article' ? articleExact : priceExact;
     if (exact.includes(h)) return 100 + (h === 'artikelnummer' || h === 'nettopreisaktuell' ? 20 : 0);
     if (type === 'article') {
@@ -3380,11 +3407,20 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       if (!header) throw new Error('Artikelnummer- und Preis-Spalte wurden nicht sicher erkannt. Erwartet werden z. B. „Artikelnummer“, „Artikel-Nr.“ oder „Materialnummer“ sowie „Nettopreis aktuell“, „EK-Preis“ oder „Einkaufspreis“.');
       const dataRows = rows.slice(header.row + 1);
       const byCode = new Map();
+      const byDigits = new Map();
+      const addToIndex = (index, key, product, source) => {
+        if (!key || key.length < 3) return;
+        if (!index.has(key)) index.set(key, []);
+        if (!index.get(key).some(x => String(x.product.id) === String(product.id))) index.get(key).push({product, source});
+      };
       const addCode = (code, product, source) => {
         const normalized = normalizePriceArticleNumber(code);
         if (!normalized || normalized.length < 3) return;
-        if (!byCode.has(normalized)) byCode.set(normalized, []);
-        if (!byCode.get(normalized).some(x => String(x.product.id) === String(product.id))) byCode.get(normalized).push({product, source});
+        addToIndex(byCode, normalized, product, source);
+        // Zusätzlicher, vorsichtiger Abgleich für Lieferantenpräfixe/-suffixe.
+        // Treffer werden nur übernommen, wenn die Ziffernfolge eindeutig ist.
+        const digits = normalized.replace(/\D/g, '');
+        if (digits.length >= 5) addToIndex(byDigits, digits.replace(/^0+(?=\d)/, ''), product, source);
       };
       for (const product of matchingProducts) {
         // Vollständige Artikelnummern haben Vorrang. Namen werden nur als Zusatzquelle geprüft.
@@ -3412,10 +3448,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         // Fallback nur bei langen Nummern und ausschließlich eindeutigem Treffer.
         // Keine unsichere Teilstring-Suche, damit ähnlich nummerierte Artikel nicht verwechselt werden.
         if (!matches.length) {
-          const digits = code.match(/\d{5,}$/)?.[0];
-          if (digits) {
+          const digits = code.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+          if (digits.length >= 5) matches = byDigits.get(digits) || [];
+          // Zweiter Fallback: eine Lieferantenkennung kann die Artikelnummer
+          // am Ende enthalten. Auch hier nur bei einem eindeutigen Ergebnis.
+          if (!matches.length && digits.length >= 5) {
             const candidates = [];
-            for (const [key, values] of byCode.entries()) if (key.endsWith(digits)) candidates.push(...values);
+            for (const [key, values] of byDigits.entries()) if (key.endsWith(digits) || digits.endsWith(key)) candidates.push(...values);
             matches = [...new Map(candidates.map(x => [String(x.product.id), x])).values()];
           }
         }
