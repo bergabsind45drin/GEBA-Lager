@@ -2116,8 +2116,62 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       const status = hasOpenIssue
         ? '<span style="display:inline-block;background:#fee2e2;color:#b91c1c;padding:4px 9px;border-radius:999px;font-weight:700;">Ausgegeben</span>'
         : '<span style="display:inline-block;background:#dcfce7;color:#15803d;padding:4px 9px;border-radius:999px;font-weight:700;">Verfügbar</span>';
-      return `<tr data-tool-row="${t.id}"><td data-label="Werkzeug">${escapeHtml(t.name)}</td><td data-label="Nummer">${escapeHtml(t.code || '–')}</td><td data-label="Bestand verfügbar">${Number(t.quantity || 0).toLocaleString('de-DE')} ${escapeHtml(t.unit || 'Stück')}</td><td data-label="Aktion"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${status}${editorMode && currentRole === 'office' ? `<button type="button" class="danger smallbtn" data-delete-tool="${t.id}">Löschen</button>` : ''}</div></td></tr>`;
+      return `<tr data-tool-row="${t.id}"><td data-label="Werkzeug">${escapeHtml(t.name)}</td><td data-label="Nummer">${escapeHtml(t.code || '–')}</td><td data-label="Bestand verfügbar">${Number(t.quantity || 0).toLocaleString('de-DE')} ${escapeHtml(t.unit || 'Stück')}</td><td data-label="Aktion"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${status}${editorMode && currentRole === 'office' ? `<button type="button" class="secondary smallbtn" data-edit-tool="${t.id}">Bearbeiten</button><button type="button" class="danger smallbtn" data-delete-tool="${t.id}">Löschen</button>` : ''}</div></td></tr>`;
     }).join('') || '<tr><td colspan="5" class="muted">Noch keine Werkzeuge angelegt.</td></tr>';
+  }
+
+  function editTool(toolId) {
+    if (currentRole !== 'office' || !editorMode) {
+      notify('Werkzeuge können nur Büro-Editoren im aktivierten Editor-Modus bearbeiten.', true);
+      return;
+    }
+    const tool = tools.find(t => String(t.id) === String(toolId));
+    if (!tool) return notify('Werkzeug wurde nicht gefunden.', true);
+
+    openModal('Werkzeug bearbeiten', `
+      <p class="muted">Ändere die gespeicherten Angaben. Der verfügbare Bestand bleibt unverändert.</p>
+      <div class="field"><label for="editToolName">Werkzeugname</label><input id="editToolName" value="${escapeHtml(tool.name || '')}" required></div>
+      <div class="field"><label for="editToolUnit">Einheit</label><input id="editToolUnit" value="${escapeHtml(tool.unit || 'Stück')}"></div>
+      <div class="field"><label for="editToolCode">Inventar-/Seriennummer / QR-Nummer</label><input id="editToolCode" value="${escapeHtml(tool.code || '')}" required></div>
+      <div class="row" style="gap:8px;margin-top:14px">
+        <button type="button" id="saveToolEditBtn">Änderungen speichern</button>
+        <button type="button" class="secondary" id="cancelToolEditBtn">Abbrechen</button>
+      </div>
+      <div id="editToolMsg" class="msg hidden" aria-live="polite"></div>
+    `);
+
+    $('cancelToolEditBtn').onclick = closeModal;
+    $('saveToolEditBtn').onclick = async () => {
+      const name = $('editToolName').value.trim();
+      const unit = $('editToolUnit').value.trim() || 'Stück';
+      const code = $('editToolCode').value.trim();
+      const msg = $('editToolMsg');
+      msg.classList.remove('hidden', 'error');
+      if (!name || !code) {
+        msg.textContent = 'Bitte Werkzeugname und Inventar-/QR-Nummer ausfüllen.';
+        msg.classList.add('error');
+        return;
+      }
+      const normalizedCode = code.toLocaleLowerCase('de-DE');
+      if (tools.some(t => String(t.id) !== String(tool.id) && String(t.code || '').trim().toLocaleLowerCase('de-DE') === normalizedCode)) {
+        msg.textContent = 'Diese Inventar-/QR-Nummer ist bereits einem anderen Werkzeug zugeordnet.';
+        msg.classList.add('error');
+        return;
+      }
+
+      const saveButton = $('saveToolEditBtn');
+      saveButton.disabled = true;
+      const { error } = await client.from('tools').update({ name, unit, code }).eq('id', tool.id);
+      saveButton.disabled = false;
+      if (error) {
+        msg.textContent = 'Änderungen konnten nicht gespeichert werden: ' + error.message;
+        msg.classList.add('error');
+        return;
+      }
+      closeModal();
+      await refreshAll();
+      notify('Werkzeugdaten wurden aktualisiert.');
+    };
   }
 
   async function deleteTool(toolId) {
@@ -5992,7 +6046,12 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('toolWarehouseTab').onclick = () => showToolPanel('toolWarehousePanel');
   $('toolManageTab').onclick = () => showToolPanel('toolManagePanel');
   $('toolBookingsTab').onclick = () => showToolPanel('toolBookingsPanel');
-  $('toolsBody').addEventListener('click', e => { const btn = e.target.closest('button[data-delete-tool]'); if (btn) deleteTool(btn.dataset.deleteTool); });
+  $('toolsBody').addEventListener('click', e => {
+    const editButton = e.target.closest('button[data-edit-tool]');
+    const deleteButton = e.target.closest('button[data-delete-tool]');
+    if (editButton) editTool(editButton.dataset.editTool);
+    else if (deleteButton) deleteTool(deleteButton.dataset.deleteTool);
+  });
   // Beim Öffnen des Werkzeugbereichs standardmäßig direkt das Werkzeuglager anzeigen.
   showToolPanel('toolWarehousePanel');
   $('toolIssuesBody').addEventListener('click', e => {
