@@ -3342,9 +3342,37 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     return parseDelimitedPriceFile(text, detectPriceDelimiter(text));
   }
 
+  async function loadAllProductsForPriceImport() {
+    // Nicht die eventuell noch unvollständige Start-/Hintergrundliste verwenden.
+    // Supabase liefert je Anfrage höchstens eine begrenzte Anzahl Datensätze;
+    // deshalb alle Artikel in stabil sortierten Seiten laden.
+    const pageSize = 500;
+    const all = [];
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await client.from('products')
+        .select('id,name,sku,barcode,price')
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw new Error('Artikel konnten für den Preisimport nicht vollständig geladen werden: ' + error.message);
+      const page = data || [];
+      all.push(...page);
+      if (page.length < pageSize) break;
+      if (all.length >= 50000) throw new Error('Preisimport abgebrochen: Es wurden ungewöhnlich viele Artikel gefunden.');
+    }
+    if (!all.length) throw new Error('Es wurden keine Lagerartikel aus der Datenbank geladen.');
+    return all;
+  }
+
   async function importProductPricesCsv(file) {
     if (!file) return;
+    const importButton = $('priceCsvImportBtn');
+    if (importButton) { importButton.disabled = true; importButton.textContent = 'Import läuft…'; }
     try {
+      // Vor jedem Import einen vollständigen, frischen Datenbestand laden.
+      // Damit hängt die Trefferzahl nicht mehr davon ab, wie schnell die App gestartet ist.
+      const matchingProducts = await loadAllProductsForPriceImport();
+      products = matchingProducts;
+      await loadPriceImportBatches();
       const bufferOrText = /\.xlsx?$/i.test(file.name || '') ? await file.arrayBuffer() : await file.text();
       const rows = getPriceFileRows(file, bufferOrText);
       if (rows.length < 2) throw new Error('Die Datei enthält keine Preiszeilen.');
@@ -3358,7 +3386,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         if (!byCode.has(normalized)) byCode.set(normalized, []);
         if (!byCode.get(normalized).some(x => String(x.product.id) === String(product.id))) byCode.get(normalized).push({product, source});
       };
-      for (const product of products) {
+      for (const product of matchingProducts) {
         // Vollständige Artikelnummern haben Vorrang. Namen werden nur als Zusatzquelle geprüft.
         addCode(product.sku, product, 'Artikelnummer');
         addCode(product.barcode, product, 'Barcode');
@@ -3415,13 +3443,15 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         } else { priceImportBatchesLoadError = ''; priceImportBatches.unshift(batchData); }
       }
       renderPrices(); renderProducts();
-      const summary = `${updated} Preise übernommen; ${missing} Artikelnummern nicht gefunden/leer; ${ambiguous} mehrdeutige Zuordnungen übersprungen; ${invalid} ungültige Preise`;
+      const summary = `${updated} Preise übernommen; ${missing} Artikelnummern nicht gefunden/leer; ${ambiguous} mehrdeutige Zuordnungen übersprungen; ${invalid} ungültige Preise. Grundlage: ${matchingProducts.length} geladene Lagerartikel und ${dataRows.length} Preiszeilen`; 
       const details = [missingExamples.length ? `Nicht gefunden (Beispiele): ${missingExamples.join(', ')}` : '', ambiguousExamples.length ? `Mehrdeutig (Beispiele): ${ambiguousExamples.join(', ')}` : '', emptyRows ? `${emptyRows} leere Zeilen ignoriert` : ''].filter(Boolean).join('. ');
       $('priceImportMessage').textContent = `${summary}.${details ? ' ' + details + '.' : ''}${errors.length ? ` ${errors.length} Speicherfehler.` : ''}`;
       notify(`${updated} Artikelpreise aus „${file.name}“ übernommen.` + (errors.length ? ` ${errors.length} Speicherfehler.` : ''));
     } catch (error) {
       $('priceImportMessage').textContent = error.message || 'Preisimport fehlgeschlagen.';
       notify(error.message || 'Preisimport fehlgeschlagen.', true);
+    } finally {
+      if (importButton) { importButton.disabled = false; importButton.textContent = '⇧ Preisdatei importieren (Excel/CSV/TXT)'; }
     }
   }
 
