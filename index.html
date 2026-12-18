@@ -3098,29 +3098,60 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const items = Array.isArray(batch.items) ? batch.items : [];
     if (!confirm(`Die Preisliste „${batch.file_name}“ mit ${items.length} Preiszuordnungen wirklich löschen? Die betroffenen Artikelpreise werden auf die zuletzt importierte verbleibende Liste oder – falls keine mehr vorhanden ist – auf den vorherigen Preis zurückgesetzt.`)) return;
 
-    const remaining = priceImportBatches.filter(item => String(item.id) !== String(batchId));
-    const affectedIds = [...new Set(items.map(item => String(item.product_id)).filter(Boolean))];
+    const remaining = priceImportBatches
+      .filter(item => String(item.id) !== String(batchId))
+      .sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
+    const removedByProduct = new Map();
+    for (const item of items) {
+      if (item?.product_id != null) removedByProduct.set(String(item.product_id), item);
+    }
+    const affectedIds = [...removedByProduct.keys()];
     const originalPrices = new Map();
+    const updates = [];
+
+    // Preise je Artikel nur einmal berechnen. Die bisherige Version hat jede
+    // Änderung einzeln und nacheinander an Supabase geschickt.
     for (const productId of affectedIds) {
       const product = products.find(item => String(item.id) === productId);
       if (product) originalPrices.set(productId, product.price ?? null);
+      let nextPrice;
+      let found = false;
+      for (const list of remaining) {
+        if (!Array.isArray(list.items)) continue;
+        const previousEntry = list.items.find(entry => String(entry?.product_id) === productId);
+        if (previousEntry) {
+          nextPrice = previousEntry.price ?? null;
+          found = true;
+          break;
+        }
+      }
+      if (!found) nextPrice = removedByProduct.get(productId)?.base_price ?? null;
+      if (product && String(product.price ?? '') !== String(nextPrice ?? '')) {
+        updates.push({ productId, price: nextPrice });
+      }
     }
 
-    // Preise zunächst wie bisher zurücksetzen; bei einem fehlgeschlagenen
-    // DELETE werden die ursprünglichen Werte wiederhergestellt.
-    for (const productId of affectedIds) {
-      const remainingEntries = remaining
-        .filter(list => Array.isArray(list.items))
-        .flatMap(list => list.items.filter(item => String(item.product_id) === productId).map(item => ({...item, imported_at:list.imported_at})))
-        .sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
-      const removedEntry = items.find(item => String(item.product_id) === productId);
-      const nextPrice = remainingEntries.length ? remainingEntries[0].price : (removedEntry?.base_price ?? null);
-      const { error } = await client.from('products').update({price:nextPrice}).eq('id', productId);
-      if (error) return notify(`Preis konnte für Artikel ${productId} nicht zurückgesetzt werden: ${error.message}. Die Preisliste wurde nicht gelöscht.`, true);
+    // Begrenzte Parallelität statt hunderter serieller HTTP-Anfragen.
+    const runInBatches = async (tasks, size = 25) => {
+      const errors = [];
+      for (let i = 0; i < tasks.length; i += size) {
+        const results = await Promise.all(tasks.slice(i, i + size).map(task => task()));
+        for (const result of results) if (result?.error) errors.push(result.error);
+      }
+      return errors;
+    };
+    const updateErrors = await runInBatches(updates.map(({productId, price}) => async () => {
+      const { error } = await client.from('products').update({price}).eq('id', productId);
+      return {error};
+    }));
+    if (updateErrors.length) {
+      const rollbackErrors = await runInBatches([...originalPrices.entries()].map(([productId, oldPrice]) => async () => {
+        const { error } = await client.from('products').update({price:oldPrice}).eq('id', productId);
+        return {error};
+      }));
+      return notify(`Die Preisliste wurde nicht gelöscht. ${updateErrors.length} Preisänderungen sind fehlgeschlagen.${rollbackErrors.length ? ` Auch beim Wiederherstellen gab es ${rollbackErrors.length} Fehler.` : ' Bereits geänderte Artikelpreise wurden zurückgesetzt.'} Fehler: ${updateErrors[0].message}`, true);
     }
 
-    // select() ist wichtig: Bei einer RLS-Sperre kann Supabase sonst 0 gelöschte
-    // Zeilen ohne klassischen Fehler zurückgeben.
     const { data: deletedRows, error: deleteError } = await client
       .from('price_import_batches')
       .delete()
@@ -3128,31 +3159,35 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       .select('id');
 
     if (deleteError || !deletedRows || deletedRows.length === 0) {
-      const rollbackErrors = [];
-      for (const [productId, oldPrice] of originalPrices.entries()) {
+      const rollbackErrors = await runInBatches([...originalPrices.entries()].map(([productId, oldPrice]) => async () => {
         const { error } = await client.from('products').update({price:oldPrice}).eq('id', productId);
-        if (error) rollbackErrors.push(`${productId}: ${error.message}`);
-      }
-      const reason = deleteError?.message || 'Supabase hat keine gelöschte Zeile bestätigt. Prüfe die DELETE-Berechtigung und führe bei Bedarf das mitgelieferte SQL „GEBA-Preisliste_DELETE_RLS_Fix.sql“ im Supabase-SQL-Editor aus.';
-      return notify(`Preisliste wurde nicht gelöscht: ${reason}${rollbackErrors.length ? ' Fehler beim Wiederherstellen der Artikelpreise: ' + rollbackErrors.join('; ') : ' Die vorherigen Artikelpreise wurden wiederhergestellt.'}`, true);
+        return {error};
+      }));
+      const reason = deleteError?.message || 'Supabase hat keine gelöschte Zeile bestätigt. Prüfe die DELETE-Berechtigung und führe bei Bedarf das SQL „GEBA-Preisliste_DELETE_RLS_Fix.sql“ aus.';
+      return notify(`Preisliste wurde nicht gelöscht: ${reason}${rollbackErrors.length ? ` Fehler beim Wiederherstellen von ${rollbackErrors.length} Artikelpreisen.` : ' Die vorherigen Artikelpreise wurden wiederhergestellt.'}`, true);
     }
 
     priceImportBatches = remaining;
-    for (const productId of affectedIds) {
-      const remainingEntries = remaining
-        .filter(list => Array.isArray(list.items))
-        .flatMap(list => list.items.filter(item => String(item.product_id) === productId).map(item => ({...item, imported_at:list.imported_at})))
-        .sort((a,b) => new Date(b.imported_at) - new Date(a.imported_at));
-      const removedEntry = items.find(item => String(item.product_id) === productId);
-      const nextPrice = remainingEntries.length ? remainingEntries[0].price : (removedEntry?.base_price ?? null);
+    for (const {productId, price} of updates) {
       const product = products.find(item => String(item.id) === productId);
-      if (product) product.price = nextPrice;
+      if (product) product.price = price;
+    }
+    // Auch Artikel aktualisieren, deren Preis bereits dem Zielpreis entsprach.
+    for (const productId of affectedIds) {
+      const product = products.find(item => String(item.id) === productId);
+      if (!product) continue;
+      for (const list of remaining) {
+        const entry = Array.isArray(list.items) ? list.items.find(item => String(item?.product_id) === productId) : null;
+        if (entry) { product.price = entry.price ?? null; break; }
+      }
+      if (!remaining.some(list => Array.isArray(list.items) && list.items.some(item => String(item?.product_id) === productId))) {
+        product.price = removedByProduct.get(productId)?.base_price ?? null;
+      }
     }
     renderPrices();
     renderProducts();
     notify(`Preisliste „${batch.file_name}“ und ihre ${items.length} Preiszuordnungen wurden entfernt.`);
   }
-
   function renderPrices() {
     const total = products.length;
     const withPrice = products.filter(productHasPrice).length;
@@ -3224,15 +3259,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function normalizePriceArticleNumber(value) {
-    let raw = String(value ?? '').trim().normalize('NFC');
-    // Häufige Exportartefakte aus Excel/CSV entfernen (z. B. 123456.0).
-    raw = raw.replace(/^(\d+)\.0+$/, '$1');
-    // Excel kann lange Artikelnummern als wissenschaftliche Schreibweise exportieren.
-    if (/^\d+(?:[.,]\d+)?e\+?\d+$/i.test(raw)) {
-      const n = Number(raw.replace(',', '.'));
-      if (Number.isFinite(n) && n <= Number.MAX_SAFE_INTEGER) raw = String(Math.trunc(n));
-    }
-    return raw.toLocaleLowerCase('de-DE')
+    return String(value ?? '').trim().normalize('NFC').toLocaleLowerCase('de-DE')
       .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9]/g, '');
@@ -3280,36 +3307,17 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
   }
 
   function detectPriceDelimiter(text) {
-    // Nicht nur die erste Zeile prüfen: Lieferanten setzen oft Titel/Kommentare
-    // vor die eigentliche Tabelle. Bewertet werden die ersten 40 nichtleeren Zeilen.
-    const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(v => v.trim()).slice(0, 40);
+    const line = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).find(v => v.trim()) || '';
     const candidates = ['\t', ';', ','];
-    const score = delimiter => {
-      const counts = lines.map(line => {
-        let quoted = false, count = 0;
-        for (let i=0; i<line.length; i++) {
-          if (line[i] === '"') {
-            if (quoted && line[i+1] === '"') i++;
-            else quoted = !quoted;
-          } else if (line[i] === delimiter && !quoted) count++;
-        }
-        return count + 1;
-      }).filter(n => n > 1);
-      if (!counts.length) return -1;
-      const frequencies = new Map();
-      counts.forEach(n => frequencies.set(n, (frequencies.get(n)||0)+1));
-      const [columns, frequency] = [...frequencies.entries()].sort((a,b) => b[1]-a[1] || b[0]-a[0])[0];
-      return frequency * 100 + Math.min(columns, 30) - (counts.length-frequency) * 3;
-    };
-    return candidates.map(delimiter => ({delimiter, score:score(delimiter)}))
-      .sort((a,b) => b.score-a.score)[0].delimiter;
+    return candidates.map(delimiter => ({delimiter, count: line.split(delimiter).length - 1}))
+      .sort((a,b) => b.count-a.count)[0].delimiter;
   }
 
   function priceHeaderScore(header, type) {
     const h = normalizePriceHeader(header);
     if (!h) return 0;
-    const articleExact = ['artikelnummer','artikelnr','artnr','artnr.','materialnummer','herstellernummer','lieferantenartikelnummer','lieferantenartnr','herstellerartikelnr','herstellerartikelnummer','itemnumber','itemno','sku','ean','barcode','artikelcode','productcode','produktnummer','produktnr'];
-    const priceExact = ['nettopreisaktuell','nettopreis','preisnetto','ekpreis','ek','einkaufspreis','netprice','purchaseprice','price','preis','einzelpreis','listenpreis','preis1','preis2','grundpreis'];
+    const articleExact = ['artikelnummer','artikelnr','artikelnr','artnr','materialnummer','herstellernummer','lieferantenartikelnummer','itemnumber','itemno','sku','ean','barcode','artikelcode','productcode'];
+    const priceExact = ['nettopreisaktuell','nettopreis','preisnetto','ekpreis','einkaufspreis','netprice','purchaseprice','price','preis','einzelpreis','listenpreis'];
     const exact = type === 'article' ? articleExact : priceExact;
     if (exact.includes(h)) return 100 + (h === 'artikelnummer' || h === 'nettopreisaktuell' ? 20 : 0);
     if (type === 'article') {
@@ -3407,20 +3415,11 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       if (!header) throw new Error('Artikelnummer- und Preis-Spalte wurden nicht sicher erkannt. Erwartet werden z. B. „Artikelnummer“, „Artikel-Nr.“ oder „Materialnummer“ sowie „Nettopreis aktuell“, „EK-Preis“ oder „Einkaufspreis“.');
       const dataRows = rows.slice(header.row + 1);
       const byCode = new Map();
-      const byDigits = new Map();
-      const addToIndex = (index, key, product, source) => {
-        if (!key || key.length < 3) return;
-        if (!index.has(key)) index.set(key, []);
-        if (!index.get(key).some(x => String(x.product.id) === String(product.id))) index.get(key).push({product, source});
-      };
       const addCode = (code, product, source) => {
         const normalized = normalizePriceArticleNumber(code);
         if (!normalized || normalized.length < 3) return;
-        addToIndex(byCode, normalized, product, source);
-        // Zusätzlicher, vorsichtiger Abgleich für Lieferantenpräfixe/-suffixe.
-        // Treffer werden nur übernommen, wenn die Ziffernfolge eindeutig ist.
-        const digits = normalized.replace(/\D/g, '');
-        if (digits.length >= 5) addToIndex(byDigits, digits.replace(/^0+(?=\d)/, ''), product, source);
+        if (!byCode.has(normalized)) byCode.set(normalized, []);
+        if (!byCode.get(normalized).some(x => String(x.product.id) === String(product.id))) byCode.get(normalized).push({product, source});
       };
       for (const product of matchingProducts) {
         // Vollständige Artikelnummern haben Vorrang. Namen werden nur als Zusatzquelle geprüft.
@@ -3448,13 +3447,10 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         // Fallback nur bei langen Nummern und ausschließlich eindeutigem Treffer.
         // Keine unsichere Teilstring-Suche, damit ähnlich nummerierte Artikel nicht verwechselt werden.
         if (!matches.length) {
-          const digits = code.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
-          if (digits.length >= 5) matches = byDigits.get(digits) || [];
-          // Zweiter Fallback: eine Lieferantenkennung kann die Artikelnummer
-          // am Ende enthalten. Auch hier nur bei einem eindeutigen Ergebnis.
-          if (!matches.length && digits.length >= 5) {
+          const digits = code.match(/\d{5,}$/)?.[0];
+          if (digits) {
             const candidates = [];
-            for (const [key, values] of byDigits.entries()) if (key.endsWith(digits) || digits.endsWith(key)) candidates.push(...values);
+            for (const [key, values] of byCode.entries()) if (key.endsWith(digits)) candidates.push(...values);
             matches = [...new Map(candidates.map(x => [String(x.product.id), x])).values()];
           }
         }
