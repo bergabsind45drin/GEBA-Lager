@@ -2897,10 +2897,10 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       return fields.some(field => rangePattern.test(String(product?.[field] || '')));
     }
 
-    // Lagerort-Codes weiterhin segmentweise und gezielt als Präfix erkennen.
-    // Diese Sonderregel darf die normale Artikelsuche aber nicht blockieren.
+    // Vollständige Lagerplatz-Codes (z. B. 3-H-3) ausschließlich
+    // mit dem gesamten Lagerort vergleichen. So erscheinen keine Artikel
+    // aus anderen Fächern und keine zufälligen Nummern-/Texttreffer.
     const isStructuredCode = /\d/.test(rawQuery) && /[-_\s]/.test(rawQuery) && !rawQuery.includes('/');
-    let locationPrefixMatch = false;
     if (isStructuredCode && fields.includes('location')) {
       const codeParts = value => String(value || '')
         .toLocaleLowerCase('de-DE')
@@ -2910,13 +2910,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         .filter(Boolean);
       const queryParts = codeParts(rawQuery);
       const valueParts = codeParts(product?.location);
-      locationPrefixMatch = queryParts.length > 0 &&
-        valueParts.length >= queryParts.length &&
+      return queryParts.length > 0 &&
+        valueParts.length === queryParts.length &&
         queryParts.every((part, index) => valueParts[index] === part);
     }
 
     const searchable = fields.map(field => product?.[field] || '').join(' ');
-    if (searchTextMatches(searchable, rawQuery) || locationPrefixMatch) return true;
+    if (searchTextMatches(searchable, rawQuery)) return true;
 
     // Artikelnummern als Text behandeln: Leerzeichen/Bindestriche dürfen
     // beim Vergleich keine Rolle spielen. Nur längere Nummern kompakt prüfen,
