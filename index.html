@@ -4719,10 +4719,12 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const money=value=>Number(value||0).toLocaleString('de-DE',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2});
     const totalStockValue=products.reduce((sum,p)=>{
       const price=p.price!==null&&p.price!==undefined&&p.price!==''&&Number.isFinite(Number(p.price))?Number(p.price):null;
-      return sum+(price===null?0:price*Number(p.quantity||0));
+      const e=counted.get(p.id);
+      const quantity=e?Number(e.quantity):Number(p.quantity||0);
+      return sum+(price===null?0:price*quantity);
     },0);
     target.innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>Artikel</th><th>Artikelnummer</th><th>Lagerort</th><th>Bestand laut System</th><th>Preis EK (€)</th><th>Bestandswert (€)</th><th>Gezählt</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>`+
-      rows.map(p=>{const e=counted.get(p.id);const price=p.price!==null&&p.price!==undefined&&p.price!==''&&Number.isFinite(Number(p.price))?Number(p.price):null;const value=price===null?null:price*Number(p.quantity||0);return `<tr>
+      rows.map(p=>{const e=counted.get(p.id);const price=p.price!==null&&p.price!==undefined&&p.price!==''&&Number.isFinite(Number(p.price))?Number(p.price):null;const value=price===null?null:price*(e?Number(e.quantity):Number(p.quantity||0));return `<tr>
         <td data-label="Artikel"><strong>${escapeHtml(p.name)}</strong></td>
         <td data-label="Artikelnummer">${escapeHtml(p.sku||p.barcode||'–')}</td>
         <td data-label="Lagerort">${escapeHtml(p.location||'–')}</td>
@@ -4732,7 +4734,7 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
         <td data-label="Gezählt"><input id="warehouseQty_${p.id}" type="number" min="0" step="0.01" value="${e?Number(e.quantity):''}" placeholder="Menge" style="width:100%;min-width:85px;padding:9px;border:1px solid #c8dced;border-radius:9px"></td>
         <td data-label="Notiz"><input id="warehouseNote_${p.id}" value="${escapeHtml(e?.notes||'')}" placeholder="Optional" style="width:100%;min-width:100px;padding:9px;border:1px solid #c8dced;border-radius:9px"></td>
         <td data-label="Aktion"><div class="row"><button type="button" class="smallbtn" data-save-warehouse-count="${p.id}">Speichern</button>${editorMode&&e?`<button type="button" class="danger smallbtn" data-delete-warehouse-count="${e.id}">Löschen</button>`:''}</div>${e?`<small class="muted">Erfasst von: ${escapeHtml(e.counted_by||'–')}</small>`:''}</td>
-      </tr>`}).join('')+'</tbody></table></div>'+`<div class="panel" style="margin-top:12px;text-align:right"><strong>Gesamtwert Bestand: ${money(totalStockValue)}</strong><div class="muted">Berechnet aus Systembestand × Preis EK; Artikel ohne EK-Preis sind nicht enthalten.</div></div>`:'<p class="muted">Keine passenden Lagerartikel gefunden.</p>';
+      </tr>`}).join('')+'</tbody></table></div>'+`<div class="panel" style="margin-top:12px;text-align:right"><strong>Gesamtwert Bestand: ${money(totalStockValue)}</strong><div class="muted">Berechnet aus gezählter Menge × Preis EK (noch nicht gezählte Artikel: Systembestand); Artikel ohne EK-Preis sind nicht enthalten.</div></div>`:'<p class="muted">Keine passenden Lagerartikel gefunden.</p>';
     $('warehouseInventoryResetBtn').classList.toggle('hidden',!editorMode);
   }
   async function scanWarehouseInventoryArticle() {
@@ -4803,7 +4805,8 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
       const e=counted.get(p.id), actual=e?Number(e.quantity):'';
       const unitPrice=p.price!==null&&p.price!==undefined&&p.price!==''&&Number.isFinite(Number(p.price))?Number(p.price):null;
       const systemQuantity=Number(p.quantity||0);
-      const stockValue=unitPrice===null?'':unitPrice*systemQuantity;
+      const valuationQuantity=actual===''?systemQuantity:actual;
+      const stockValue=unitPrice===null?'':unitPrice*valuationQuantity;
       if(stockValue!=='') totalStockValue+=stockValue;
       rows.push([p.name,p.sku||'',p.barcode||'',p.location||'',systemQuantity.toLocaleString('de-DE'),unitPrice===null?'':money(unitPrice),stockValue===''?'':money(stockValue),actual===''?'':actual.toLocaleString('de-DE'),actual===''?'':(actual-systemQuantity).toLocaleString('de-DE'),p.unit||'Stück',e?.notes||'',e?.counted_by||'']);
     });
