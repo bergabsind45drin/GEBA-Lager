@@ -598,6 +598,12 @@ body.dark-mode #maintenanceTable tbody tr.maintenance-overdue td::before {
 #warehouseInventoryProgressFill{height:100%;width:0;background:#16a34a;border-radius:99px;transition:width .2s}
 body.dark-mode #warehouseInventoryProgress{background:#27364a;border-color:#475569;color:#c5e3ff}
 body.dark-mode #warehouseInventoryProgressBar{background:#475569}
+/* Artikelliste: dezenter Hover im Darkmode, damit Text gut lesbar bleibt. */
+body.dark-mode #warehouseInventoryList tbody tr:hover,
+body.dark-mode #warehouseInventoryList tbody tr:hover td {
+  background:#1d3147!important;
+  color:#edf5fc!important;
+}
 
 
 
