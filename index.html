@@ -4769,7 +4769,11 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const payload={product_id:productId,quantity:qty,notes:$('warehouseNote_'+productId)?.value.trim()||null,counted_by:getInventoryRecorderName(),updated_by:currentUser.id};
     const {error}=await client.from('warehouse_inventory').upsert(payload,{onConflict:'product_id'});
     if(error)return notify('Gezählter Lagerbestand konnte nicht gespeichert werden: '+error.message,true);
-    await loadWarehouseInventory(); notify('Gezählter Lagerbestand wurde gespeichert.');
+    await loadWarehouseInventory();
+    // Nach manueller Suche das Suchfeld für den nächsten Artikel freigeben.
+    const searchField=$('warehouseInventorySearch');
+    if(searchField){searchField.value='';renderWarehouseInventory();}
+    notify('Gezählter Lagerbestand wurde gespeichert.');
   }
   async function deleteWarehouseCount(id) {
     if(currentRole!=='office'||!editorMode)return notify('Löschen ist nur im Editor-Modus möglich.',true);
@@ -4951,7 +4955,13 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
     const payload = {vehicle_id, product_id, quantity, notes:$('fleetCountNotes').value.trim() || null, counted_by:getInventoryRecorderName(), updated_by:currentUser.id};
     const { error } = await client.from('vehicle_inventory').upsert(payload, {onConflict:'vehicle_id,product_id'});
     if (error) { notify('Inventur konnte nicht gespeichert werden: ' + error.message, true); return; }
-    $('fleetCountNotes').value=''; await loadFleetInventory(); notify('Artikel und gezählte Menge wurden gespeichert.');
+    $('fleetCountNotes').value='';
+    await loadFleetInventory();
+    // Nach Auswahl über die Suchleiste Suche und Auswahl zurücksetzen.
+    $('fleetProductSearch').value='';
+    $('fleetSelectProduct').value='';
+    renderFleetSelects();
+    notify('Artikel und gezählte Menge wurden gespeichert.');
   }
 
   async function saveFleetManualItem() {
