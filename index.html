@@ -1439,6 +1439,7 @@ body.dark-mode #productsBody tr:hover td small {
           <input id="warehouseInventorySearch" class="search" placeholder="Artikel, Artikelnummer oder Barcode suchen …">
           <button type="button" id="warehouseInventoryScanBtn">▦ Scannen</button>
           <button type="button" id="warehouseInventoryRefreshBtn" class="secondary">↻ Aktualisieren</button>
+          <button type="button" id="warehouseIndividualItemsBtn" class="secondary">＋ Einzel Posten</button>
           <button type="button" id="warehouseInventoryExportBtn" class="secondary">⇩ Inventur Export</button>
           <button type="button" id="warehouseInventoryResetBtn" class="danger hidden">↻ Zurücksetzen</button>
         </div>
@@ -1761,6 +1762,9 @@ body.dark-mode #productsBody tr:hover td small {
   let fleetVehicles = [];
   let fleetAssignments = [];
   let warehouseInventoryRows = [];
+  let warehouseIndividualItems = [];
+  const WAREHOUSE_INDIVIDUAL_ITEMS_KEY = 'geba_warehouse_individual_items_v1';
+  try { warehouseIndividualItems = JSON.parse(localStorage.getItem(WAREHOUSE_INDIVIDUAL_ITEMS_KEY) || '[]'); if (!Array.isArray(warehouseIndividualItems)) warehouseIndividualItems = []; } catch (e) { warehouseIndividualItems = []; }
   let showOnlyActiveTools = true;
   let editorMode = false;
   const EDITOR_PASSWORD = "654321";
@@ -4828,12 +4832,33 @@ body.dark-mode #productsBody tr:hover td small {
     if(error)return notify('Lagerinventur konnte nicht zurückgesetzt werden: '+error.message,true);
     await loadWarehouseInventory(); notify('Alle erfassten Lager-Inventurwerte wurden zurückgesetzt.');
   }
+  function saveWarehouseIndividualItems() {
+    try { localStorage.setItem(WAREHOUSE_INDIVIDUAL_ITEMS_KEY, JSON.stringify(warehouseIndividualItems)); return true; }
+    catch (e) { notify('Einzelposten konnten nicht lokal gespeichert werden: ' + e.message, true); return false; }
+  }
+  function openWarehouseIndividualItems() {
+    const list = warehouseIndividualItems.length ? `<div style="margin-top:14px"><strong>Bereits erfasste Einzelposten</strong><div class="table-wrap"><table><thead><tr><th>Projekt</th><th>Kunde</th><th>Artikel</th><th>Menge</th><th>Notiz</th><th></th></tr></thead><tbody>${warehouseIndividualItems.map(item=>`<tr><td>${escapeHtml(item.project||'–')}</td><td>${escapeHtml(item.customer||'–')}</td><td>${escapeHtml(item.article||'–')}</td><td>${escapeHtml(item.quantity||'–')}</td><td>${escapeHtml(item.note||'–')}</td><td><button type="button" class="danger smallbtn" data-delete-warehouse-individual="${item.id}">Entfernen</button></td></tr>`).join('')}</tbody></table></div></div>` : '<p class="muted" style="margin-top:12px">Noch keine Einzelposten erfasst.</p>';
+    openModal('Einzelposten zur Lagerinventur', `<p class="muted">Einzelposten werden separat von den normalen Lagerartikeln geführt und im Inventur-Export als „Einzelposten“ gekennzeichnet.</p><div class="field"><label for="warehouseIndividualProject">Projektnummer</label><input id="warehouseIndividualProject" placeholder="Projektnummer"></div><div class="field"><label for="warehouseIndividualCustomer">Kunde</label><input id="warehouseIndividualCustomer" placeholder="Kunde"></div><div class="row" style="gap:10px;align-items:end"><div class="field" style="flex:2"><label for="warehouseIndividualArticle">Artikel</label><input id="warehouseIndividualArticle" placeholder="Artikelbezeichnung"></div><div class="field" style="flex:1"><label for="warehouseIndividualQuantity">Menge</label><input id="warehouseIndividualQuantity" type="number" min="0" step="0.01" placeholder="Menge"></div></div><div class="field"><label for="warehouseIndividualNote">Notiz</label><textarea id="warehouseIndividualNote" rows="2" placeholder="Optionale Notiz"></textarea></div><button type="button" id="warehouseIndividualSaveBtn" style="width:100%">＋ Einzelposten hinzufügen</button>${list}`);
+    $('warehouseIndividualSaveBtn').onclick = () => {
+      const project=$('warehouseIndividualProject').value.trim(), customer=$('warehouseIndividualCustomer').value.trim(), article=$('warehouseIndividualArticle').value.trim(), quantity=$('warehouseIndividualQuantity').value.trim(), note=$('warehouseIndividualNote').value.trim();
+      if(!project||!customer||!article||quantity===''||!Number.isFinite(Number(quantity))||Number(quantity)<0) return notify('Bitte Projektnummer, Kunde, Artikel und eine gültige Menge eingeben.',true);
+      warehouseIndividualItems.push({id:String(Date.now())+'_'+Math.random().toString(36).slice(2,7),project,customer,article,quantity:Number(quantity),note,created_at:new Date().toISOString()});
+      if(!saveWarehouseIndividualItems()) { warehouseIndividualItems.pop(); return; }
+      notify('Einzelposten wurde hinzugefügt.'); openWarehouseIndividualItems();
+    };
+    $('modalContent').onclick = event => {
+      const del=event.target.closest('[data-delete-warehouse-individual]'); if(!del)return;
+      warehouseIndividualItems=warehouseIndividualItems.filter(item=>item.id!==del.dataset.deleteWarehouseIndividual);
+      if(saveWarehouseIndividualItems()) { notify('Einzelposten entfernt.'); openWarehouseIndividualItems(); }
+    };
+  }
+
   function exportWarehouseInventory() {
     if (currentRole !== 'office') return notify('Der Inventur-Export ist nur für Büro-Mitarbeiter erlaubt.', true);
     const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
     const money=value=>Number(value||0).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
     const counted=new Map(warehouseInventoryRows.map(r=>[r.product_id,r]));
-    const rows=[['Artikel','Artikelnummer','Barcode','Lagerort','Systembestand','Preis EK (€)','Bestandswert (€)','Gezählte Menge','Differenz','Einheit','Notiz','Erfasst von']];
+    const rows=[['Typ','Artikel','Artikelnummer','Barcode','Lagerort','Systembestand','Preis EK (€)','Bestandswert (€)','Gezählte Menge','Differenz','Einheit','Notiz','Erfasst von','Projektnummer','Kunde']];
     let totalStockValue=0;
     [...products].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'de')).forEach(p=>{
       const e=counted.get(p.id), actual=e?Number(e.quantity):'';
@@ -4842,9 +4867,10 @@ body.dark-mode #productsBody tr:hover td small {
       const valuationQuantity=actual===''?systemQuantity:actual;
       const stockValue=unitPrice===null?'':unitPrice*valuationQuantity;
       if(stockValue!=='') totalStockValue+=stockValue;
-      rows.push([p.name,p.sku||'',p.barcode||'',p.location||'',systemQuantity.toLocaleString('de-DE'),unitPrice===null?'':money(unitPrice),stockValue===''?'':money(stockValue),actual===''?'':actual.toLocaleString('de-DE'),actual===''?'':(actual-systemQuantity).toLocaleString('de-DE'),p.unit||'Stück',e?.notes||'',e?.counted_by||'']);
+      rows.push(['Lagerartikel',p.name,p.sku||'',p.barcode||'',p.location||'',systemQuantity.toLocaleString('de-DE'),unitPrice===null?'':money(unitPrice),stockValue===''?'':money(stockValue),actual===''?'':actual.toLocaleString('de-DE'),actual===''?'':(actual-systemQuantity).toLocaleString('de-DE'),p.unit||'Stück',e?.notes||'',e?.counted_by||'','','']);
     });
-    rows.push(['','','','','','','GESAMTWERT BESTAND: '+money(totalStockValue)+' €','','','','','']);
+    warehouseIndividualItems.forEach(item=>rows.push(['Einzelposten',item.article,'','','','','','',Number(item.quantity).toLocaleString('de-DE'),'','',item.note||'','',''+(item.project||''),item.customer||'']));
+    rows.push(['','','','','','','','GESAMTWERT BESTAND: '+money(totalStockValue)+' €','','','','','','','']);
     const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8;'});
     const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='GEBA-Inventur-Lager.csv';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
   }
@@ -5904,6 +5930,7 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('warehouseInventoryRefreshBtn').onclick = loadWarehouseInventory;
   $('warehouseInventoryScanBtn').onclick = scanWarehouseInventoryArticle;
   $('warehouseInventoryExportBtn').onclick = exportWarehouseInventory;
+  $('warehouseIndividualItemsBtn').onclick = openWarehouseIndividualItems;
   $('warehouseInventoryResetBtn').onclick = resetWarehouseInventory;
   $('warehouseInventorySearch').addEventListener('input',renderWarehouseInventory);
   $('warehouseInventoryFilters').addEventListener('click',e=>{
