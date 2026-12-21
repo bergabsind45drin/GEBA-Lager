@@ -1227,6 +1227,19 @@ body.dark-mode #imageLightboxClose { background:#edf5fc!important; color:#172f48
 
 </style>
 
+
+<style id="warehouse-hover-darkmode-fix">
+/* Lagerbestand: dezenter dunkelgelber Hover ausschließlich im Darkmode. */
+body.dark-mode #warehouseInventoryList tbody tr:hover,
+body.dark-mode #warehouseInventoryList tbody tr:hover td {
+  background:#5a4a18!important;
+  color:#fff4c2!important;
+}
+body.dark-mode #warehouseInventoryList tbody tr:hover td *,
+body.dark-mode #warehouseInventoryList tbody tr:hover td .muted {
+  color:#fff4c2!important;
+}
+</style>
 </head>
 <body>
 <header>
