@@ -1439,6 +1439,7 @@ body.dark-mode #productsBody tr:hover td small {
           <input id="warehouseInventorySearch" class="search" placeholder="Artikel, Artikelnummer oder Barcode suchen …">
           <button type="button" id="warehouseInventoryScanBtn">▦ Scannen</button>
           <button type="button" id="warehouseInventoryRefreshBtn" class="secondary">↻ Aktualisieren</button>
+          <button type="button" id="warehouseIndividualSyncBtn" class="secondary">⇅ Einzelposten synchronisieren</button>
           <button type="button" id="warehouseIndividualItemsBtn" class="secondary">＋ Einzel Posten</button>
           <button type="button" id="warehouseInventoryExportBtn" class="secondary">⇩ Inventur Export</button>
           <button type="button" id="warehouseInventoryResetBtn" class="danger hidden">↻ Zurücksetzen</button>
@@ -6023,6 +6024,23 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
   $('openWarehouseInventoryBtn').onclick = async () => { showMainView('warehouseInventory'); await loadWarehouseInventory(); };
   $('warehouseInventoryHomeBtn').onclick = () => showMainView('home');
   $('warehouseInventoryRefreshBtn').onclick = loadWarehouseInventory;
+  $('warehouseIndividualSyncBtn').onclick = async () => {
+    const btn = $('warehouseIndividualSyncBtn');
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⇅ Synchronisiert …';
+    try {
+      const ok = await loadWarehouseIndividualItems();
+      if (!ok) return;
+      renderWarehouseInventory();
+      notify('Einzelposten wurden mit Supabase synchronisiert. Alle Mitarbeiter sehen jetzt den gemeinsamen Datenbestand.');
+    } catch (error) {
+      notify('Synchronisierung der Einzelposten fehlgeschlagen: ' + (error?.message || error), true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  };
   $('warehouseInventoryScanBtn').onclick = scanWarehouseInventoryArticle;
   $('warehouseInventoryExportBtn').onclick = exportWarehouseInventory;
   $('warehouseIndividualItemsBtn').onclick = openWarehouseIndividualItems;
