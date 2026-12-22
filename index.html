@@ -1871,7 +1871,7 @@ body.dark-mode #productsBody tr:hover td small {
       return ['products','fleet_vehicles','vehicle_inventory'].includes(table);
     if (activeView === 'maintenance') return table === 'maintenance_customers';
     if (activeView === 'vehicles') return table === 'fleet_vehicles';
-    if (activeView === 'warehouseInventory') return ['products','warehouse_inventory'].includes(table);
+    if (activeView === 'warehouseInventory') return ['products','warehouse_inventory','warehouse_individual_items'].includes(table);
     if (activeView === 'home') return ['products','maintenance_customers','tools','tool_issues','stock_movements'].includes(table);
     return ['products','tools','tool_issues','stock_movements'].includes(table);
   }
@@ -1954,7 +1954,7 @@ body.dark-mode #productsBody tr:hover td small {
     const watchedTables = [
       'products', 'stock_movements', 'tools', 'tool_issues',
       'maintenance_customers', 'fleet_vehicles', 'vehicle_inventory',
-      'warehouse_inventory', 'geba_employee_planning'
+      'warehouse_inventory', 'warehouse_individual_items', 'geba_employee_planning'
     ];
     let channel = client.channel('geba-live-sync');
     watchedTables.forEach(table => {
@@ -4832,11 +4832,49 @@ body.dark-mode #productsBody tr:hover td small {
     if(error)return notify('Lagerinventur konnte nicht zurückgesetzt werden: '+error.message,true);
     await loadWarehouseInventory(); notify('Alle erfassten Lager-Inventurwerte wurden zurückgesetzt.');
   }
-  function saveWarehouseIndividualItems() {
+  function saveWarehouseIndividualItemsLocal() {
     try { localStorage.setItem(WAREHOUSE_INDIVIDUAL_ITEMS_KEY, JSON.stringify(warehouseIndividualItems)); return true; }
     catch (e) { notify('Einzelposten konnten nicht lokal gespeichert werden: ' + e.message, true); return false; }
   }
-  function openWarehouseIndividualItems() {
+  async function loadWarehouseIndividualItems() {
+    if (!client || !currentUser) return false;
+    const { data, error } = await client.from('warehouse_individual_items')
+      .select('id,palette_id,project,customer,article,sku,quantity,note,created_at,created_by')
+      .order('created_at', { ascending: true });
+    if (error) {
+      notify('Einzelposten konnten nicht aus Supabase geladen werden: ' + error.message + '. Bitte das SQL für warehouse_individual_items ausführen.', true);
+      return false;
+    }
+    const cloudItems = data || [];
+    // Alte, geräte-lokale Einträge einmalig hochladen. IDs bleiben erhalten und verhindern Duplikate.
+    const localItems = (() => { try { const a=JSON.parse(localStorage.getItem(WAREHOUSE_INDIVIDUAL_ITEMS_KEY)||'[]'); return Array.isArray(a)?a:[]; } catch(e) { return []; } })();
+    const cloudIds = new Set(cloudItems.map(item => String(item.id)));
+    const pending = localItems.filter(item => item && item.id && !cloudIds.has(String(item.id)))
+      .map(item => ({ id:String(item.id), palette_id:String(item.palette_id||''), project:item.project||'', customer:item.customer||'', article:item.article||'', sku:item.sku||'', quantity:Number(item.quantity||0), note:item.note||null, created_at:item.created_at||new Date().toISOString(), created_by:currentUser.id }));
+    if (pending.length) {
+      const { error: uploadError } = await client.from('warehouse_individual_items').upsert(pending, { onConflict:'id' });
+      if (uploadError) {
+        warehouseIndividualItems = [...cloudItems, ...localItems.filter(item => !cloudIds.has(String(item.id)))];
+        notify('Lokale Einzelposten sind noch nicht vollständig in Supabase gesichert: ' + uploadError.message + '. Bitte Gerät nicht zurücksetzen.', true);
+        return false;
+      }
+      cloudItems.push(...pending);
+      notify(pending.length + ' bisher lokal gespeicherte Einzelposten wurden in Supabase übernommen.');
+    }
+    warehouseIndividualItems = cloudItems;
+    saveWarehouseIndividualItemsLocal();
+    return true;
+  }
+  async function saveWarehouseIndividualItems() {
+    if (!saveWarehouseIndividualItemsLocal()) return false;
+    if (!client || !currentUser) { notify('Lokal gespeichert. Supabase ist derzeit nicht verbunden.', true); return false; }
+    const payload = warehouseIndividualItems.map(item => ({ id:String(item.id), palette_id:String(item.palette_id||''), project:item.project||'', customer:item.customer||'', article:item.article||'', sku:item.sku||'', quantity:Number(item.quantity||0), note:item.note||null, created_at:item.created_at||new Date().toISOString(), created_by:currentUser.id }));
+    const { error } = await client.from('warehouse_individual_items').upsert(payload, { onConflict:'id' });
+    if (error) { notify('Einzelposten lokal gesichert, aber Supabase-Speicherung fehlgeschlagen: ' + error.message, true); return false; }
+    return true;
+  }
+  async function openWarehouseIndividualItems() {
+    await loadWarehouseIndividualItems();
     const list = warehouseIndividualItems.length ? `<div style="margin-top:14px"><strong>Bereits erfasste Einzelposten</strong><div class="table-wrap"><table><thead><tr><th>Projekt</th><th>Kunde</th><th>Artikel</th><th>Artikelnummer</th><th>Menge</th><th>Notiz</th><th></th></tr></thead><tbody>${warehouseIndividualItems.map(item=>`<tr><td>${escapeHtml(item.project||'–')}</td><td>${escapeHtml(item.customer||'–')}</td><td>${escapeHtml(item.article||'–')}</td><td>${escapeHtml(item.sku||'–')}</td><td>${escapeHtml(item.quantity||'–')}</td><td>${escapeHtml(item.note||'–')}</td><td><button type="button" class="danger smallbtn" data-delete-warehouse-individual="${item.id}">Entfernen</button></td></tr>`).join('')}</tbody></table></div></div>` : '<p class="muted" style="margin-top:12px">Noch keine Einzelposten erfasst.</p>';
     openModal('Einzelposten zur Lagerinventur', `<p class="muted">Ein Einzelposten entspricht einer Palette. Du kannst mehrere Artikel mit jeweils eigener Menge hinzufügen; Projektnummer, Kunde und Notiz gelten für die gesamte Palette.</p><div class="field"><label for="warehouseIndividualProject">Projektnummer</label><input id="warehouseIndividualProject" placeholder="Projektnummer"></div><div class="field"><label for="warehouseIndividualCustomer">Kunde</label><input id="warehouseIndividualCustomer" placeholder="Kunde"></div><strong>Artikel auf der Palette</strong><div id="warehouseIndividualArticleRows"><div class="row warehouse-individual-article-row" style="gap:10px;align-items:end;margin-top:8px"><div class="field" style="flex:2"><label>Artikel</label><input class="warehouseIndividualArticle" placeholder="Artikelbezeichnung"></div><div class="field" style="flex:1"><label>Artikelnummer</label><input class="warehouseIndividualSku" placeholder="Artikelnummer"></div><div class="field" style="flex:1"><label>Menge</label><input class="warehouseIndividualQuantity" type="number" min="0" step="0.01" placeholder="Menge"></div><button type="button" class="danger smallbtn warehouseIndividualRemoveRow" title="Artikelzeile entfernen">×</button></div></div><button type="button" id="warehouseIndividualAddRow" class="secondary" style="margin-top:8px">＋ Weiteren Artikel hinzufügen</button><div class="field" style="margin-top:12px"><label for="warehouseIndividualNote">Notiz</label><textarea id="warehouseIndividualNote" rows="2" placeholder="Optionale Notiz zur Palette"></textarea></div><button type="button" id="warehouseIndividualSaveBtn" style="width:100%">＋ Palette mit Einzelposten speichern</button>${list}`);
     $('warehouseIndividualAddRow').onclick = () => {
@@ -4849,25 +4887,30 @@ body.dark-mode #productsBody tr:hover td small {
       const rows=$('warehouseIndividualArticleRows').querySelectorAll('.warehouse-individual-article-row');
       if(rows.length>1) remove.closest('.warehouse-individual-article-row').remove();
     };
-    $('warehouseIndividualSaveBtn').onclick = () => {
+    $('warehouseIndividualSaveBtn').onclick = async () => {
       const project=$('warehouseIndividualProject').value.trim(), customer=$('warehouseIndividualCustomer').value.trim(), note=$('warehouseIndividualNote').value.trim();
       const articles=[...$('warehouseIndividualArticleRows').querySelectorAll('.warehouse-individual-article-row')].map(row=>({article:row.querySelector('.warehouseIndividualArticle').value.trim(),sku:row.querySelector('.warehouseIndividualSku').value.trim(),quantity:row.querySelector('.warehouseIndividualQuantity').value.trim()})).filter(item=>item.article||item.quantity);
       if(!project||!customer||!articles.length||articles.some(item=>!item.article||!item.sku||item.quantity===''||!Number.isFinite(Number(item.quantity))||Number(item.quantity)<0)) return notify('Bitte Projektnummer, Kunde sowie für jede Artikelzeile Artikel, Artikelnummer und eine gültige Menge eingeben.',true);
       const paletteId=String(Date.now())+'_'+Math.random().toString(36).slice(2,7), created_at=new Date().toISOString();
       const added=articles.map(item=>({id:paletteId+'_'+Math.random().toString(36).slice(2,7),palette_id:paletteId,project,customer,article:item.article,sku:item.sku,quantity:Number(item.quantity),note,created_at}));
       warehouseIndividualItems.push(...added);
-      if(!saveWarehouseIndividualItems()) { warehouseIndividualItems=warehouseIndividualItems.filter(item=>item.palette_id!==paletteId); return; }
-      notify('Palette mit '+articles.length+' Artikel'+(articles.length===1?'':'n')+' wurde gespeichert.'); openWarehouseIndividualItems();
+      saveWarehouseIndividualItemsLocal();
+      if(!await saveWarehouseIndividualItems()) return;
+      notify('Palette mit '+articles.length+' Artikel'+(articles.length===1?'':'n')+' wurde zentral in Supabase gespeichert.'); openWarehouseIndividualItems();
     };
-    $('modalContent').onclick = event => {
+    $('modalContent').onclick = async event => {
       const del=event.target.closest('[data-delete-warehouse-individual]'); if(!del)return;
-      warehouseIndividualItems=warehouseIndividualItems.filter(item=>item.id!==del.dataset.deleteWarehouseIndividual);
-      if(saveWarehouseIndividualItems()) { notify('Einzelposten entfernt.'); openWarehouseIndividualItems(); }
+      const itemId=del.dataset.deleteWarehouseIndividual;
+      const { error } = await client.from('warehouse_individual_items').delete().eq('id', itemId);
+      if(error) return notify('Einzelposten konnte nicht aus Supabase gelöscht werden: '+error.message,true);
+      warehouseIndividualItems=warehouseIndividualItems.filter(item=>String(item.id)!==String(itemId));
+      saveWarehouseIndividualItemsLocal(); notify('Einzelposten entfernt.'); openWarehouseIndividualItems();
     };
   }
 
-  function exportWarehouseInventory() {
+  async function exportWarehouseInventory() {
     if (currentRole !== 'office') return notify('Der Inventur-Export ist nur für Büro-Mitarbeiter erlaubt.', true);
+    if (!await loadWarehouseIndividualItems()) return notify('Export abgebrochen: Einzelposten konnten nicht sicher aus Supabase geladen werden.', true);
     const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
     const money=value=>Number(value||0).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
     const counted=new Map(warehouseInventoryRows.map(r=>[r.product_id,r]));
