@@ -4749,8 +4749,9 @@ body.dark-mode #productsBody tr:hover td small {
       button.setAttribute('aria-pressed',active?'true':'false');
     });
     if(warehouseInventoryFilter==='individual') {
+      const canEditIndividualItems=currentRole==='office'&&editorMode;
       const individualRows=warehouseIndividualItems.filter(item=>[item.project,item.customer,item.article,item.sku,item.note].some(v=>String(v||'').toLowerCase().includes(q)));
-      target.innerHTML=individualRows.length?`<div class="table-wrap"><table><thead><tr><th>Projektnummer</th><th>Kunde</th><th>Artikel</th><th>Artikelnummer</th><th>Menge</th><th>Notiz</th></tr></thead><tbody>${individualRows.map(item=>`<tr><td data-label="Projektnummer">${escapeHtml(item.project||'–')}</td><td data-label="Kunde">${escapeHtml(item.customer||'–')}</td><td data-label="Artikel"><strong>${escapeHtml(item.article||'–')}</strong></td><td data-label="Artikelnummer">${escapeHtml(item.sku||'–')}</td><td data-label="Menge">${Number(item.quantity||0).toLocaleString('de-DE')}</td><td data-label="Notiz">${escapeHtml(item.note||'–')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Keine passenden Einzelposten gefunden.</p>';
+      target.innerHTML=individualRows.length?`<div class="table-wrap"><table><thead><tr><th>Projektnummer</th><th>Kunde</th><th>Artikel</th><th>Artikelnummer</th><th>Menge</th><th>Notiz</th>${canEditIndividualItems?'<th>Aktion</th>':''}</tr></thead><tbody>${individualRows.map(item=>`<tr><td data-label="Projektnummer">${escapeHtml(item.project||'–')}</td><td data-label="Kunde">${escapeHtml(item.customer||'–')}</td><td data-label="Artikel"><strong>${escapeHtml(item.article||'–')}</strong></td><td data-label="Artikelnummer">${escapeHtml(item.sku||'–')}</td><td data-label="Menge">${Number(item.quantity||0).toLocaleString('de-DE')}</td><td data-label="Notiz">${escapeHtml(item.note||'–')}</td>${canEditIndividualItems?`<td data-label="Aktion"><div class="row"><button type="button" class="secondary smallbtn" data-edit-warehouse-individual="${escapeHtml(item.id)}">Ändern</button><button type="button" class="danger smallbtn" data-delete-warehouse-individual="${escapeHtml(item.id)}">Löschen</button></div></td>`:''}</tr>`).join('')}</tbody></table></div>`:'<p class="muted">Keine passenden Einzelposten gefunden.</p>';
       $('warehouseInventoryResetBtn').classList.toggle('hidden',!editorMode);
       return;
     }
@@ -4883,7 +4884,7 @@ body.dark-mode #productsBody tr:hover td small {
     if (error) { notify('Einzelposten lokal gesichert, aber Supabase-Speicherung fehlgeschlagen: ' + error.message, true); return false; }
     return true;
   }
-  async function editWarehouseIndividualItem(itemId) {
+  async function editWarehouseIndividualItem(itemId, returnToInventory=false) {
     if(currentRole!=='office'||!editorMode)return notify('Einzelposten können nur im Büro-Editor-Modus geändert werden.',true);
     const item=warehouseIndividualItems.find(entry=>String(entry.id)===String(itemId));
     if(!item)return notify('Einzelposten wurde nicht gefunden.',true);
@@ -4900,7 +4901,9 @@ body.dark-mode #productsBody tr:hover td small {
     const {error}=await client.from('warehouse_individual_items').update(update).eq('id',itemId);
     if(error)return notify('Einzelposten konnte nicht geändert werden: '+error.message,true);
     Object.assign(item,update); saveWarehouseIndividualItemsLocal();
-    notify('Einzelposten wurde aktualisiert.'); openWarehouseIndividualItems();
+    notify('Einzelposten wurde aktualisiert.');
+    if(returnToInventory) renderWarehouseInventory();
+    else openWarehouseIndividualItems();
   }
 
   async function openWarehouseIndividualItems() {
@@ -6031,7 +6034,25 @@ Bestehende Fälligkeitsdaten bleiben erhalten. Der Preis wird aus Spalte D über
     warehouseInventoryFilter=button.dataset.warehouseFilter;
     renderWarehouseInventory();
   });
-  $('warehouseInventoryList').addEventListener('click',e=>{
+  $('warehouseInventoryList').addEventListener('click',async e=>{
+    const editIndividual=e.target.closest('[data-edit-warehouse-individual]');
+    if(editIndividual) {
+      await editWarehouseIndividualItem(editIndividual.dataset.editWarehouseIndividual,true);
+      return;
+    }
+    const deleteIndividual=e.target.closest('[data-delete-warehouse-individual]');
+    if(deleteIndividual) {
+      if(currentRole!=='office'||!editorMode)return notify('Einzelposten können nur im Büro-Editor-Modus gelöscht werden.',true);
+      const itemId=deleteIndividual.dataset.deleteWarehouseIndividual;
+      if(!confirm('Diesen Einzelposten wirklich löschen?'))return;
+      const {error}=await client.from('warehouse_individual_items').delete().eq('id',itemId);
+      if(error)return notify('Einzelposten konnte nicht aus Supabase gelöscht werden: '+error.message,true);
+      warehouseIndividualItems=warehouseIndividualItems.filter(item=>String(item.id)!==String(itemId));
+      saveWarehouseIndividualItemsLocal();
+      notify('Einzelposten entfernt.');
+      renderWarehouseInventory();
+      return;
+    }
     const save=e.target.closest('[data-save-warehouse-count]'),del=e.target.closest('[data-delete-warehouse-count]');
     if(save)saveWarehouseCount(save.dataset.saveWarehouseCount);
     if(del)deleteWarehouseCount(del.dataset.deleteWarehouseCount);
